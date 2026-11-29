@@ -1,0 +1,49 @@
+#!/bin/sh
+# PopkaPhone on spes: turn on Android's opportunistic suspend (autosuspend).
+# The vendor is Android 11 (API 30), Halium 11. Its system_suspend service
+# (android.system.suspend@1.0-service) starts autosuspend only when someone calls
+# ISuspendControlService.enableAutosuspend() on "suspend_control" - in Android that is
+# system_server, which Halium does not have. repowerd (ubports 24.04) calls it only through
+# suspend_control_internal, an Android 12+ interface, and logs "SuspendControlServiceInternal
+# service not available"; its libsuspend fallback needs /sys/power/autosleep, which this
+# kernel does not have (CONFIG_PM_AUTOSLEEP off). Without this call the phone never suspends
+# (suspend_stats success = fail = 0). Checked by hand on 29.11.2026: docs/local/spes-stage-3-checks.md.
+# Android 11 has no call to turn it off again: it stays on until reboot.
+#
+#   spes-autosuspend start    (service) wait for suspend_control, then enableAutosuspend()
+set -eu
+
+log() { echo "spes-autosuspend: $*" >&2; }
+
+SERVICE=/system/bin/service
+
+ready() {
+    [ "$(getprop init.svc.system_suspend 2>/dev/null)" = running ] &&
+        "$SERVICE" check suspend_control 2>/dev/null | grep -q ': found'
+}
+
+case "${1:-}" in
+start)
+    i=0
+    until ready; do
+        i=$((i + 1))
+        if [ "$i" -ge 120 ]; then
+            log "suspend_control not up after 120 s"
+            exit 1
+        fi
+        sleep 1
+    done
+    # Transaction 1 = enableAutosuspend() (first method of the Android 11 AIDL interface).
+    # Reply: no exception + true when it was off, + false when it was already on.
+    out=$("$SERVICE" call suspend_control 1 2>&1) || { log "service call failed: $out"; exit 1; }
+    case "$out" in
+    *"Parcel(00000000 00000001"*) log "autosuspend enabled" ;;
+    *"Parcel(00000000 00000000"*) log "autosuspend was already enabled" ;;
+    *) log "unexpected reply: $out"; exit 1 ;;
+    esac
+    ;;
+*)
+    echo "usage: $0 start" >&2
+    exit 2
+    ;;
+esac

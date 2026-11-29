@@ -1,0 +1,17 @@
+# PopkaPhone on spes: turn on autosuspend, port/xiaomi-spes/overlay/.../spes-autosuspend
+# After repowerd: it holds a wakelock while the display is on, so the phone does not
+# fall asleep in the middle of booting.
+[Unit]
+Description=PopkaPhone spes: turn on Android autosuspend
+After=lxc-android-config.service repowerd.service
+Wants=lxc-android-config.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/spes-autosuspend start
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
