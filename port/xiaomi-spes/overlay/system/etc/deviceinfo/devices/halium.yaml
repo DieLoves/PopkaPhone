@@ -16,3 +16,18 @@ SPES:
     - Landscape
   OfonoPlugin: binder
   FilesystemEncryption: false
+
+  # Punch-hole camera, top centre, and rounded corners. Physical px on the 1080x2400 panel, "x y w h"
+  # (lomiri DisplayCutoutsModel; portrait, first screen only). Geometry from the LineageOS spes overlay:
+  # cutout circle r 31.85 at (540, 57.3), rect approximation 493.5-588.5 x 0-95, status bar 93 px,
+  # corner radius 106 px, corner content padding 47 px. Checked on the phone with a ruler drawn on the
+  # panel (29.11.2026): band covers the camera, clock stays clear of the corner. docs/local/spes-stage-3-cutout.md
+  CollapsedPanelHeight: 93
+  DisplayCutoutsCollapsed:
+    - 0 0 47 93
+    - 493 0 96 93
+    - 1033 0 47 93
+  DisplayCutoutsExpanded:
+    - 0 0 47 147
+    - 493 0 96 147
+    - 1033 0 47 147
