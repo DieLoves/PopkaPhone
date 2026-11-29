@@ -1,0 +1,33 @@
+ipv4: RTA_GATEWAY of 0.0.0.0 is no gateway (as upstream Linux, "ipv4: Handle RTA_GATEWAY set to 0", 2019)
+
+The tree has the fc_gw_family rework but not this fix: a route with RTA_GATEWAY 0.0.0.0 got
+fc_gw_family = AF_INET, fib_check_nh_v4_gw() looked up 0.0.0.0 and failed with ENETUNREACH
+"Nexthop has invalid gateway". NetworkManager 1.46 (Ubuntu Touch 24.04) sends exactly that for
+the connected prefix route, so Wi-Fi got an address but no routes at all (spes, 29.11.2026).
+
+--- a/net/ipv4/fib_frontend.c
++++ b/net/ipv4/fib_frontend.c
+@@ -755,8 +755,9 @@
+ 			break;
+ 		case RTA_GATEWAY:
+ 			has_gw = true;
+-			cfg->fc_gw_family = AF_INET;
+ 			cfg->fc_gw4 = nla_get_be32(attr);
++			if (cfg->fc_gw4)
++				cfg->fc_gw_family = AF_INET;
+ 			break;
+ 		case RTA_VIA:
+ 			has_via = true;
+--- a/net/ipv4/fib_semantics.c
++++ b/net/ipv4/fib_semantics.c
+@@ -659,8 +659,9 @@
+ 				return -EINVAL;
+ 			}
+ 			if (nla) {
+-				fib_cfg.fc_gw_family = AF_INET;
+ 				fib_cfg.fc_gw4 = nla_get_in_addr(nla);
++				if (fib_cfg.fc_gw4)
++					fib_cfg.fc_gw_family = AF_INET;
+ 			} else if (nlav) {
+ 				ret = fib_gw_from_via(&fib_cfg, nlav, extack);
+ 				if (ret)
