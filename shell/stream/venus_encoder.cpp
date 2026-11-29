@@ -110,7 +110,13 @@ bool VenusEncoder::open(const Settings &s)
     if (!s.hevc) {
         ok &= setControl(V4L2_CID_MPEG_VIDEO_H264_PROFILE, V4L2_MPEG_VIDEO_H264_PROFILE_CONSTRAINED_BASELINE,
                          "профиль");
-        ok &= setControl(V4L2_CID_MPEG_VIDEO_H264_LEVEL, V4L2_MPEG_VIDEO_H264_LEVEL_5_1, "уровень");
+        // 5.1 — или наибольший, что пускает драйвер: кодер Redmi Note 11 (SM6225) 5.1 не берёт («out of range»)
+        int level = V4L2_MPEG_VIDEO_H264_LEVEL_5_1;
+        v4l2_queryctrl q{};
+        q.id = V4L2_CID_MPEG_VIDEO_H264_LEVEL;
+        if (xioctl(m_fd, VIDIOC_QUERYCTRL, &q) == 0 && q.maximum < level)
+            level = q.maximum;
+        ok &= setControl(V4L2_CID_MPEG_VIDEO_H264_LEVEL, level, "уровень");
     }
     ok &= setControl(V4L2_CID_MPEG_VIDEO_BITRATE_MODE, V4L2_MPEG_VIDEO_BITRATE_MODE_VBR, "режим битрейта");
     ok &= setControl(V4L2_CID_MPEG_VIDEO_BITRATE, s.bitrate, "битрейт");
