@@ -80,13 +80,19 @@ build_device_tarball() {
         "$S/usr/local/sbin/spes-autosuspend"
     chmod 750 "$S/etc/sudoers.d"
     chmod 440 "$S/etc/sudoers.d/90-spes-phablet"
-    local W="$S/etc/systemd/system/multi-user.target.wants"
+    # Units and drop-ins live in /usr/lib/systemd/system, which belongs to the image. On Ubuntu Touch
+    # /etc/systemd/system is a "synced" writable path on userdata (/etc/system-image/writable-paths):
+    # the image's files are copied there only when missing, so a changed unit there never reaches
+    # the phone with a reflash (spes-usbnet.service stayed at its 28.11 version, 29.11.2026).
+    local W="$S/usr/lib/systemd/system/multi-user.target.wants"
     mkdir -p "$W"
     ln -sf ../spes-usbnet.service "$W/spes-usbnet.service"
     ln -sf ../spes-wlan.service "$W/spes-wlan.service"
     ln -sf ../spes-timefix.service "$W/spes-timefix.service"
     ln -sf ../spes-autosuspend.service "$W/spes-autosuspend.service"
-    ln -sf /usr/lib/systemd/system/ssh.service "$W/ssh.service"
+    ln -sf ../ssh.service "$W/ssh.service"
+    # masks stay in /etc (their contents never change); git keeps no empty directory
+    mkdir -p "$S/etc/systemd/system"
     ln -sf /dev/null "$S/etc/systemd/system/usb-moded.service"   # spes-usbnet owns the gadget
     # would disable ssh.service if the Android property persist.service.ssh is "false"
     ln -sf /dev/null "$S/etc/systemd/system/ssh-property-migration.service"
