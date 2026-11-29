@@ -51,7 +51,7 @@ const awdl = {
 // Окно — то, что смотрим: рабочий стол (docs/DESKTOP.md) — 1280 × 720 точек, точка в точку со столом; экран телефона
 // 720 × 1560 — 360 × 780 точек (на Retina с двойной плотностью — пиксель в пиксель). Не помещается (у Mac пользователя
 // экран «как 1352 × 878», с Dock — 793 точки вместе с заголовком) — меньше, в тех же пропорциях.
-const TITLE = 32;   // заголовок окна macOS, точек
+const TITLE = process.platform === 'darwin' ? 32 : 31;   // заголовок окна (macOS; Windows 11 — 31 точка при 100 %)
 const VIEW = { desktop: { w: 1280, h: 720 }, phone: { w: 360, h: 780 } };
 
 function fitSize(mode) {
@@ -71,6 +71,8 @@ function createWindow() {
     minHeight: 180,
     title: 'NaomiPhone',
     backgroundColor: '#000000',
+    autoHideMenuBar: false,
+    icon: path.join(__dirname, 'icon.png'),
     webPreferences: {
       // страница своя, из репозитория: ей нужен Node (ssh, файлы ключей)
       nodeIntegration: true,
@@ -108,20 +110,43 @@ app.whenReady().then(() => {
   // своё меню без «Правка»: ⌘C, ⌘V, ⌘A и прочие клавиши уходят в окно телефона, а не в Electron
   const win = createWindow();
   const show = (mode) => win.webContents.send('mode', mode);
-  Menu.setApplicationMenu(Menu.buildFromTemplate([
-    { role: 'appMenu' },
-    {
+  if (process.platform === 'darwin') {
+    Menu.setApplicationMenu(Menu.buildFromTemplate([
+      { role: 'appMenu' },
+      {
+        label: 'Вид',
+        submenu: [
+          { label: 'Рабочий стол', accelerator: 'Cmd+1', click: () => show('desktop') },
+          { label: 'Экран телефона', accelerator: 'Cmd+2', click: () => show('phone') },
+          { type: 'separator' },
+          { role: 'reload', label: 'Переподключить' },
+          { role: 'toggleDevTools' },
+        ],
+      },
+      { role: 'windowMenu' },
+    ]));
+  } else {
+    // Windows и Linux: полосы меню нет (Alt её не показывает — Alt нужен столу), сочетания окна — Ctrl+Alt+…: Ctrl+буква
+    // и Ctrl+цифра уходят столу. F11 — полный экран (before-input-event: страница его не видит)
+    Menu.setApplicationMenu(Menu.buildFromTemplate([{
       label: 'Вид',
       submenu: [
-        { label: 'Рабочий стол', accelerator: 'Cmd+1', click: () => show('desktop') },
-        { label: 'Экран телефона', accelerator: 'Cmd+2', click: () => show('phone') },
+        { label: 'Рабочий стол', accelerator: 'Ctrl+Alt+1', click: () => show('desktop') },
+        { label: 'Экран телефона', accelerator: 'Ctrl+Alt+2', click: () => show('phone') },
+        { label: 'Цифры связи', accelerator: 'Ctrl+Alt+I', click: () => win.webContents.send('hud') },
         { type: 'separator' },
-        { role: 'reload', label: 'Переподключить' },
-        { role: 'toggleDevTools' },
+        { label: 'Переподключить', accelerator: 'Ctrl+Alt+R', click: () => win.webContents.reload() },
+        { label: 'Инструменты разработчика', accelerator: 'Ctrl+Alt+Shift+I', click: () => win.webContents.toggleDevTools() },
       ],
-    },
-    { role: 'windowMenu' },
-  ]));
+    }]));
+    win.setMenuBarVisibility(false);
+    win.webContents.on('before-input-event', (e, input) => {
+      if (input.type === 'keyDown' && input.key === 'F11' && !input.alt && !input.control && !input.shift) {
+        e.preventDefault();
+        win.setFullScreen(!win.isFullScreen());
+      }
+    });
+  }
   const shot = process.env.NAOMI_MIRROR_SHOT;
   if (shot)
     setInterval(() => win.webContents.capturePage().then((img) => fs.writeFileSync(shot, img.toPNG())), 2000);

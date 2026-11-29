@@ -29,8 +29,19 @@ const ROOT = (() => {
 })();
 const SSH_DIR = path.join(ROOT, 'private', 'ssh');
 const CABLE = '10.77.0.1';
+const IS_MAC = os.platform() === 'darwin', IS_WIN = os.platform() === 'win32';
+// NAOMI_MIRROR_DIRECT=хост:порт[,хост:порт] — прямо по TCP, без SSH: первый адрес — «кабель», второй — «Wi-Fi».
+// Для симулятора телефона (tools/mirror-sim) и разработки; к настоящему телефону — только через SSH
+const DIRECT = (process.env.NAOMI_MIRROR_DIRECT || '').split(',').map((a) => a.trim()).filter(Boolean)
+  .map((a) => { const i = a.lastIndexOf(':'); return { host: a.slice(0, i), port: Number(a.slice(i + 1)) }; });
+const directFor = (way) => (DIRECT.length ? DIRECT[way === 'кабель' ? 0 : 1] || null : undefined);
+// Кодек — HEVC, если этот компьютер его распакует (VideoDecoder.isConfigSupported; на Windows — через D3D11 и
+// видеокарту), иначе H.264; NAOMI_MIRROR_CODEC=h264|hevc — принудительно. Решается до первого пути (keepRoute ждёт)
+let wantCodec = process.env.NAOMI_MIRROR_CODEC || null;
+// Звук стола (Audio) — окну Windows и Linux; окну Mac — нет, как было. NAOMI_MIRROR_AUDIO=0|1 — принудительно
+const WANT_AUDIO = process.env.NAOMI_MIRROR_AUDIO ? process.env.NAOMI_MIRROR_AUDIO === '1' : !IS_MAC;
 const PORT = 8478;
-const T = { HELLO: 1, VIDEO: 2, PONG: 3, ROUTE: 4, SWITCH: 9, PING: 10, TOUCH: 11, SCROLL: 12, KEY: 13, KEYFRAME: 14,
+const T = { HELLO: 1, VIDEO: 2, PONG: 3, ROUTE: 4, AUDIO: 8, SWITCH: 9, PING: 10, TOUCH: 11, SCROLL: 12, KEY: 13, KEYFRAME: 14,
   NAV: 15, VIEWER: 16, MODE: 17, POINTER: 18, JOIN: 19, USE: 20, INPUT: 21, DESKSIZE: 22, WANT: 23, AWAY: 27,
   REVEAL: 28, AWAYSHOWN: 29, WAKE: 30, SCREEN: 32, CURSOR: 34, SCREENS: 38, SHOW: 39, CURSORAT: 40, WALLPAPER: 41 };
 // форма курсора стола (Cursor, stream_protocol.h CursorShape) — системным курсором macOS: края окон, текст, ссылки
@@ -189,8 +200,9 @@ splash(true, 0, 0);
 // ---------- связь ----------
 
 function cableUp() {
+  const d = directFor('кабель');
   return new Promise((done) => {
-    const s = net.connect({ host: CABLE, port: 22, timeout: 700 });
+    const s = d ? net.connect({ host: d.host, port: d.port, timeout: 700 }) : net.connect({ host: CABLE, port: 22, timeout: 700 });
     s.on('connect', () => { s.destroy(); done(true); });
     s.on('error', () => done(false));
     s.on('timeout', () => { s.destroy(); done(false); });
@@ -218,10 +230,12 @@ let probing = false;
 let off = false;                         // телефон сказал: трансляция выключена (Switch 0) — ждём на одном тихом пути
 
 function wifiHost() {
+  if (DIRECT.length) return directFor('wi-fi') ? 'direct' : null;
   try { return JSON.parse(fs.readFileSync(path.join(ROOT, 'private', 'device.json'), 'utf8')).wifi_ip; } catch { return null; }
 }
 
 function cableLink() {   // у Mac есть адрес сети кабеля: кабель вставлен, телефон раздал адрес
+  if (DIRECT.length) return !!directFor('кабель');   // напрямую: «кабель» — первый адрес, жив ли он — cableUp
   return Object.values(os.networkInterfaces()).flat().some((a) => a && a.family === 'IPv4' && a.address.startsWith('10.77.0.'));
 }
 
@@ -229,7 +243,8 @@ function open(way, use) {
   const host = way === 'кабель' ? CABLE : wifiHost();
   if (!host) return;
   const quiet = off;   // тихий путь: SSH проверяет связь раз в 30 с, а не раз в 2 с — Wi-Fi телефона не будится зря
-  const me = spawn('ssh', [
+  const d = directFor(way);
+  const me = d ? directPath(d) : spawn('ssh', [
     '-i', path.join(SSH_DIR, 'naomiphone_ed25519'),
     '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=4',
     '-o', `ServerAliveInterval=${quiet ? PARKED_PING_MS / 1000 : 2}`, '-o', 'ServerAliveCountMax=3',
@@ -261,20 +276,34 @@ function open(way, use) {
   if (use && !quiet) {
     setActive(me);
     // HEVC, как у приставки: стол один на всех, кодер у телефона один (docs/SCREENS.md); частота — экрана Mac
-    send(T.WANT, Buffer.from(JSON.stringify({ codec: 'hevc', fps: screenHz(), lock: true })));
+    send(T.WANT, Buffer.from(JSON.stringify({ codec: wantCodec || 'h264', fps: screenHz(), lock: true,
+      ...(WANT_AUDIO ? { audio: true } : {}) })));
     syncDesk(true);   // форма стола — раньше выбора стола: телефон пришлёт один Hello уже нужного размера
     send(T.MODE, Buffer.from([mode === 'desktop' ? 1 : 0]));
   }
   pingOn(me);
 }
 
-// Экран этого окна для «Экранов» телефона (Screens): id — один на этот Mac, размер — окна в пикселях
-const SCREEN_ID = os.platform() === 'darwin' ? 'mac' : 'linux';
+// Путь напрямую по TCP — с тем же видом, что процесс ssh: stdin / stdout — сам сокет, exit — закрыт, kill — закрыть
+const EventEmitter = require('events');
+function directPath(d) {
+  const sock = net.connect({ host: d.host, port: d.port });
+  sock.setNoDelay(true);
+  const me = new EventEmitter();
+  Object.assign(me, { stdin: sock, stdout: sock, stderr: new EventEmitter(), kill: () => sock.destroy() });
+  sock.on('error', (e) => console.warn(`напрямую ${d.host}:${d.port}:`, e.message));
+  sock.on('close', () => me.emit('exit'));
+  return me;
+}
+
+// Экран этого окна для «Экранов» телефона (Screens): id — один на этот компьютер, размер — окна в пикселях
+const SCREEN_ID = IS_MAC ? 'mac' : IS_WIN ? 'windows' : 'linux';
+const SCREEN_NAME = IS_MAC ? 'Mac' : IS_WIN ? 'Windows' : 'Linux';
 function screensJson() {
   return Buffer.from(JSON.stringify({
     viewer: SCREEN_ID,
     wall: wallHash,
-    screens: [{ id: SCREEN_ID, name: os.platform() === 'darwin' ? 'Mac' : 'Linux', kind: 'window',
+    screens: [{ id: SCREEN_ID, name: SCREEN_NAME, kind: 'window',
       w: Math.round(innerWidth * devicePixelRatio), h: Math.round(innerHeight * devicePixelRatio) }],
   }));
 }
@@ -343,6 +372,7 @@ function wake() {
 }
 
 async function keepRoute() {
+  if (!wantCodec) return;   // ещё выясняем кодек (внизу файла)
   const now = Date.now();
   const link = !ONLY_WIFI && cableLink();
   const cable = paths.get('кабель'), wifi = paths.get('wi-fi');
@@ -513,6 +543,8 @@ function handle(me, type, body) {
     } else if (hello.mode === 'desktop') {
       syncDesk(false);   // стол не той формы, что окно (телефон перезапускали) — поправить
     }
+  } else if (type === T.AUDIO) {
+    if (WANT_AUDIO && me === active) playAudio(body);
   } else if (type === T.VIDEO) {
     // кадр — по всем путям: первая копия, вторая (метка захвата не новее) — мимо
     me.videos = (me.videos || 0) + 1;
@@ -525,6 +557,42 @@ function handle(me, type, body) {
   }
 }
 let lastCapture = 0;
+
+// ---------- звук ----------
+// Куски по 10 мс (Audio: u64 метка, u32 частота, u8 каналы, u8 вид — 1 s16le, 2 float32le, отсчёты вперемешку) —
+// встык друг за другом в WebAudio, с запасом AUDIO_LEAD против неровной связи. Отстали (запас вырос больше
+// AUDIO_MAX — связь замерла, потом куски пачкой) — лишнее выбрасываем: звук не копит задержку. Берём только с
+// основного пути: копии по другим путям — те же куски.
+const AUDIO_LEAD = 0.05, AUDIO_MAX = 0.2;
+let audioCtx = null, audioAt = 0, audioLastTs = 0;
+function playAudio(body) {
+  if (body.length < 14) return;
+  const ts = Number(body.readBigUInt64LE(0)), rate = body.readUInt32LE(8), ch = body[12] || 1, kind = body[13];
+  if (ts <= audioLastTs && audioLastTs - ts < 10e6) return;   // копия
+  audioLastTs = ts;
+  const bytes = kind === 2 ? 4 : 2, n = Math.floor((body.length - 14) / (bytes * ch));
+  if (!n) return;
+  if (!audioCtx) audioCtx = new AudioContext({ sampleRate: rate, latencyHint: 'interactive' });
+  const buf = audioCtx.createBuffer(ch, n, rate);
+  for (let c = 0; c < ch; c++) {
+    const out = buf.getChannelData(c);
+    for (let i = 0; i < n; i++) {
+      const at = 14 + (i * ch + c) * bytes;
+      out[i] = kind === 2 ? body.readFloatLE(at) : body.readInt16LE(at) / 32768;
+    }
+  }
+  const now = audioCtx.currentTime;
+  if (audioAt < now + 0.005 || audioAt > now + AUDIO_MAX) {
+    if (audioAt > now + AUDIO_MAX) stats.audioDrop++;
+    audioAt = now + AUDIO_LEAD;   // начало, провал или отстали — снова с запасом
+  }
+  const src = audioCtx.createBufferSource();
+  src.buffer = buf;
+  src.connect(audioCtx.destination);
+  src.start(audioAt);
+  audioAt += n / rate;
+  stats.audio++;
+}
 
 // ---------- видео ----------
 
@@ -689,7 +757,7 @@ function draw(item) {
 // ---------- цифры (⌘I) ----------
 
 const stats = {
-  frames: 0, skipped: 0, stall: 0, bytes: 0, rtt: 0, series: {},
+  frames: 0, skipped: 0, stall: 0, bytes: 0, rtt: 0, audio: 0, audioDrop: 0, series: {},
   add(name, v) { (this.series[name] = this.series[name] || []).push(v); },
 };
 const median = (v) => (v && v.length ? [...v].sort((a, b) => a - b)[Math.floor(v.length / 2)] : NaN);
@@ -709,7 +777,8 @@ setInterval(() => {
     + `связь ${f1(median(s.net))} мс · провал до ${f1(stats.stall)} мс · пинг ${f1(stats.rtt / 1000)} мс\n`
     + `распаковка ${f1(median(s.decode))} мс\n`
     + `итого до Mac ${f1(median(s.total))} мс · не показано ${stats.skipped}\n`
-    + `кадры по путям (пришло / первыми): ${per}`
+    + `кадры по путям (пришло / первыми): ${per}\n`
+    + `кодек ${hello ? hello.codec : '—'} · звук ${WANT_AUDIO ? `${stats.audio} кусков/с${stats.audioDrop ? `, сброшено ${stats.audioDrop}` : ''}` : 'нет'}`
     + (awdl ? '\nAWDL Mac включён: провалы связи ~90 мс раз в 0,5 с' : '');
   hudEl.textContent = line;
   if (stats.frames && document.body.classList.contains('hud')) console.log(line.replace(/\n/g, ' | '));
@@ -717,6 +786,8 @@ setInterval(() => {
   stats.skipped = 0;
   stats.stall = 0;
   stats.bytes = 0;
+  stats.audio = 0;
+  stats.audioDrop = 0;
   stats.series = {};
   statFrom = performance.now();
 }, 1000);
@@ -753,7 +824,7 @@ function pointer(e) {
   const [x, y] = norm(e);
   const b = Buffer.alloc(9);
   // и Shift, Ctrl (⌘), Alt — выделение с Ctrl и Shift в «Файлах»
-  b[0] = buttons | (e.shiftKey ? 16 : 0) | (e.ctrlKey || e.metaKey ? 32 : 0) | (e.altKey ? 64 : 0);
+  b[0] = buttons | (e.shiftKey ? 16 : 0) | (e.ctrlKey || (IS_MAC && e.metaKey) ? 32 : 0) | (e.altKey ? 64 : 0);
   b.writeFloatLE(x, 1);
   b.writeFloatLE(y, 5);
   send(T.POINTER, b);
@@ -830,7 +901,9 @@ const QT_KEY = {
 };
 const KEY_V = 0x56, KEY_H = 0x48, ALT_BACKSPACE = [0x01000003, 0x08000000];
 const SHIFT = 0x02000000, CTRL = 0x04000000, ALT = 0x08000000;
-const mods = (e) => (e.shiftKey ? SHIFT : 0) | (e.ctrlKey || e.metaKey ? CTRL : 0) | (e.altKey ? ALT : 0);
+const mods = (e) => (e.shiftKey ? SHIFT : 0) | (e.ctrlKey || (IS_MAC && e.metaKey) ? CTRL : 0) | (e.altKey ? ALT : 0);
+// AltGr на Windows приходит как Ctrl + Alt: это буква раскладки, а не сочетание
+const altGr = (e) => e.getModifierState && e.getModifierState('AltGraph');
 
 function key(down, qtKey, modifiers, text) {
   const t = Buffer.from(text || '', 'utf8');
@@ -853,6 +926,43 @@ const DESK_CMD = {
 };
 
 const shotKeys = new Set();   // ⇧⌥3 / ⇧⌥4, ушедшие столу: их отпускание — тоже клавишей
+
+// Windows и Linux: Ctrl — это Ctrl стола и телефона. Свои сочетания окна — Ctrl+Alt+1 / 2 / I (меню в main.js) и F11;
+// Ctrl+V — текст буфера компьютера (как ⌘V на Mac), Ctrl+↑ / Ctrl+↓ на экране телефона — «домой» / шторка.
+// Остальные Ctrl+… — сочетаниями стола: Ctrl+буква — латинской буквой клавиши при любой раскладке.
+function onKeyPc(e, down) {
+  if (e.ctrlKey && e.altKey && !altGr(e) && ['Digit1', 'Digit2', 'KeyI'].includes(e.code)) {
+    e.preventDefault();   // сочетания окна — их выполняет меню (main.js)
+    return true;
+  }
+  if (!e.ctrlKey || e.altKey || altGr(e)) return false;
+  if (e.code === 'KeyV') {
+    e.preventDefault();
+    if (down) paste();
+    return true;
+  }
+  if (!desktop() && (e.code === 'ArrowUp' || e.code === 'ArrowDown')) {
+    e.preventDefault();
+    if (down) nav(e.code === 'ArrowUp' ? NAV.HOME : NAV.SHADE);
+    return true;
+  }
+  if (/^(Key[A-Z]|Digit[0-9])$/.test(e.code)) {
+    e.preventDefault();
+    key(down, e.code.charCodeAt(e.code.length - 1), CTRL | (e.shiftKey ? SHIFT : 0), '');
+    return true;
+  }
+  return false;   // Ctrl+стрелки, Ctrl+Backspace… — обычной клавишей с модификатором (ниже)
+}
+
+// телефону — текст буфера компьютера; столу — Ctrl+V с этим текстом: поле его напечатает, «Файлы» вставят файлы.
+// Буфер — у главного процесса (в странице Electron модуля clipboard нет)
+function paste() {
+  ipcRenderer.invoke('clipboard-text').then((text) => {
+    if (desktop()) { key(true, KEY_V, CTRL, text); key(false, KEY_V, CTRL, text); }
+    else if (text) { key(true, 0, 0, text); key(false, 0, 0, text); }
+  });
+}
+
 function onKey(e, down) {
   if (off) {   // заставка: клавиша (не ⌘-сочетание окна и не один модификатор) — «стол сюда»
     if (down && !e.metaKey && !['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key)) {
@@ -861,6 +971,7 @@ function onKey(e, down) {
     }
     return;
   }
+  if (!IS_MAC && onKeyPc(e, down)) return;
   // скриншот стола (docs/DESKTOP.md, «Скриншоты»): ⇧⌥3 — весь стол, ⇧⌥4 — область, как Shift+Alt+3/4 в НаомиОС.
   // Цифрой по месту клавиши, а не символом раскладки (⌥⇧3 у Mac — «‹»); ⇧⌘3/4 Mac забирает себе
   if (desktop() && (e.code === 'Digit3' || e.code === 'Digit4') &&
@@ -871,12 +982,12 @@ function onKey(e, down) {
     return;
   }
   // столу Ctrl+буква или цифра (настоящий Ctrl Mac) — сочетанием, как ⌘ (а не буквой)
-  if (e.ctrlKey && !e.metaKey && desktop() && /^(Key[A-Z]|Digit[0-9])$/.test(e.code)) {
+  if (IS_MAC && e.ctrlKey && !e.metaKey && desktop() && /^(Key[A-Z]|Digit[0-9])$/.test(e.code)) {
     e.preventDefault();
     key(down, e.code.charCodeAt(e.code.length - 1), CTRL | (e.shiftKey ? SHIFT : 0), '');
     return;
   }
-  if (e.metaKey) {
+  if (IS_MAC && e.metaKey) {
     // свои сочетания; ⌘Q, ⌘W, ⌘R — меню окна; ⌘1 / ⌘2 — и в меню «Вид» (повтор безвреден: телефон тот же выбор
     // не переключает)
     if (['KeyQ', 'KeyW', 'KeyR', 'KeyH', 'KeyM'].includes(e.code)) return;
@@ -887,14 +998,8 @@ function onKey(e, down) {
     else if (e.code === 'ArrowUp' && !desktop()) nav(NAV.HOME);
     else if (e.code === 'ArrowDown' && !desktop()) nav(NAV.SHADE);
     else if (e.code === 'KeyI') document.body.classList.toggle('hud');
-    else if (e.code === 'KeyV') {
-      // телефону — текст буфера Mac; столу — Ctrl+V с этим текстом: поле его напечатает, «Файлы» вставят файлы.
-      // Буфер — у главного процесса (в странице Electron модуля clipboard нет)
-      ipcRenderer.invoke('clipboard-text').then((text) => {
-        if (desktop()) { key(true, KEY_V, CTRL, text); key(false, KEY_V, CTRL, text); }
-        else if (text) { key(true, 0, 0, text); key(false, 0, 0, text); }
-      });
-    } else if (desktop() && DESK_CMD[e.code]) {
+    else if (e.code === 'KeyV') paste();
+    else if (desktop() && DESK_CMD[e.code]) {
       // сочетания Finder — клавишами «Файлов» НаомиОС: ⌘⌫ в корзину, ⌘↑ наверх, ⌘↓ открыть, ⌘[ ⌘] назад/вперёд,
       // ⌘⇧. скрытые
       const [k, m] = DESK_CMD[e.code](e);
@@ -906,6 +1011,7 @@ function onKey(e, down) {
     }
     return;
   }
+  if (!IS_MAC && (e.key === 'Meta' || e.key === 'F11')) return;   // Win — системе (Пуск), F11 — окну (main.js)
   e.preventDefault();
   if (e.key === 'Escape') {   // телефону — «назад», столу — клавиша Esc
     if (desktop()) key(down, 0x01000000, mods(e), '');
@@ -919,4 +1025,11 @@ window.addEventListener('keydown', (e) => onKey(e, true));
 window.addEventListener('keyup', (e) => onKey(e, false));
 
 if (process.env.NAOMI_MIRROR_HUD) document.body.classList.add('hud');
-keepRoute();
+ipcRenderer.on('hud', () => document.body.classList.toggle('hud'));
+if (wantCodec) keepRoute();
+else {
+  VideoDecoder.isConfigSupported({ codec: 'hev1.1.6.L156.B0', hardwareAcceleration: 'prefer-hardware', optimizeForLatency: true })
+    .then((r) => { wantCodec = r.supported ? 'hevc' : 'h264'; })
+    .catch(() => { wantCodec = 'h264'; })
+    .finally(() => { console.log(`кодек: ${wantCodec}, звук: ${WANT_AUDIO ? 'да' : 'нет'}`); keepRoute(); });
+}
