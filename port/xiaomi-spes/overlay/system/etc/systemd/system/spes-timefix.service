@@ -1,0 +1,13 @@
+# PopkaPhone on spes: keep Android's time_daemon off the clock, port/xiaomi-spes/overlay/.../spes-timefix
+[Unit]
+Description=PopkaPhone spes: stop Android time_daemon (timekeeper keeps the RTC offset)
+After=lxc-android-config.service
+Wants=lxc-android-config.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/spes-timefix start
+
+[Install]
+WantedBy=multi-user.target

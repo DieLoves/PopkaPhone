@@ -1,0 +1,42 @@
+#!/bin/sh
+# PopkaPhone on spes: keep Android's time_daemon from touching the clock.
+# The binary is replaced by a non-executable stub (/usr/share/halium-overlay/android/vendor/bin/time_daemon),
+# so init cannot start it and would retry every 5 s; ctl.stop ends that. Android init does process ctl.stop
+# from the host ("Processed ctl.stop for 'time_daemon'", checked 29.11.2026), but it cannot kill the
+# process itself (no process groups in the container: createProcessGroup fails, read-only cgroup), so a
+# daemon that got started anyway is killed here; once stopped, init does not restart it.
+#
+#   spes-timefix start    (service) wait for the container's property service, ctl.stop, kill leftovers
+set -eu
+
+log() { echo "spes-timefix: $*" >&2; }
+
+android_setprop() {
+    LD_LIBRARY_PATH=/android/system/lib64:/android/system/lib64/vndk-30 \
+        /android/system/bin/linker64 /android/system/bin/setprop "$@"
+}
+
+case "${1:-}" in
+start)
+    i=0
+    until [ -S /dev/socket/property_service ]; do
+        i=$((i + 1))
+        if [ "$i" -ge 60 ]; then
+            log "no property service after 60 s"
+            exit 1
+        fi
+        sleep 1
+    done
+    android_setprop ctl.stop time_daemon || log "setprop ctl.stop failed"
+    sleep 1
+    if pids=$(pgrep -x time_daemon); then
+        log "killing time_daemon: $pids"
+        kill $pids || true
+    fi
+    log "time_daemon stopped; clock $(date -u '+%F %T') UTC"
+    ;;
+*)
+    echo "usage: $0 start" >&2
+    exit 2
+    ;;
+esac

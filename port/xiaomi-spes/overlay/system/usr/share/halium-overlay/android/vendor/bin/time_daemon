@@ -1,0 +1,7 @@
+PopkaPhone on spes: exists, in non-executable form, so that Android's time_daemon never runs.
+
+It sets the system clock from the raw PM6125 RTC counter (1974 on this phone: the RTC cannot be written
+from Linux and counts from its own epoch), undoing what timekeeper.service restored. Ubuntu Touch keeps
+the RTC offset itself (/usr/sbin/timekeeper, /data/time/timekeep). mount-halium-overlay bind-mounts this
+file over /android/vendor/bin/time_daemon before the container starts; spes-timefix.service stops the
+restart loop init then runs. Same stub as the Mi A3 (laurel_sprout) and fairphone-fp4 ports.
