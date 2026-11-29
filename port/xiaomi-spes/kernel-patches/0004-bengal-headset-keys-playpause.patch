@@ -1,0 +1,34 @@
+bengal: headset buttons are play/pause (KEY_PLAYPAUSE), not KEY_MEDIA, BTN_1, BTN_2
+
+KEY_MEDIA is XF86AudioMedia, "launch the media player", on Linux: Lomiri answers calls and toggles
+playback on KEY_PLAYPAUSE (PhysicalKeysMapper.qml, callManager.handleMediaKey), and so does the
+PopkaPhone shell (key_layout.h). Upstream Qualcomm machine drivers map button 0 to KEY_PLAYPAUSE too.
+Xiaomi's levels 1 and 2 (btn_high 225 and 450 mV, the "xiaomi headset patch") are BTN_1 and BTN_2,
+which nothing on Linux takes. They are not volume here either: a one-button headset reads as btn1 or
+btn2 on many presses, KEY_MEDIA and BTN_1 together or BTN_1/BTN_2 alone (the press IRQ samples the
+level while it still falls; 31 events from about 10 presses on spes, 29.11.2026), so as volume keys
+they would change the volume at random. All three levels report the same key; input core sends one
+press and one release when two levels arrive together.
+
+--- a/techpack/audio/asoc/bengal.c
++++ b/techpack/audio/asoc/bengal.c
+@@ -582,10 +582,16 @@
+ 	.mono_stero_detection = false,
+ 	.swap_gnd_mic = NULL,
+ 	.hs_ext_micbias = true,
+-	.key_code[0] = KEY_MEDIA,
++	/*
++	 * PopkaPhone: all three button levels are play/pause. KEY_MEDIA is "launch media player" on
++	 * Linux; Lomiri (callManager.handleMediaKey) and the shell take KEY_PLAYPAUSE. A one-button
++	 * headset reads as btn1/btn2 on many presses (the level is sampled while it still falls), so
++	 * btn1/btn2 as volume would change the volume at random (spes, 29.11.2026).
++	 */
++	.key_code[0] = KEY_PLAYPAUSE,
+ /*import xiaomi headset patch begin */
+-	.key_code[1] = BTN_1,
+-	.key_code[2] = BTN_2,
++	.key_code[1] = KEY_PLAYPAUSE,
++	.key_code[2] = KEY_PLAYPAUSE,
+ 	.key_code[3] = 0,
+ /*import xiaomi headset patch end */
+ 	.key_code[4] = 0,
