@@ -1,0 +1,79 @@
+#!/bin/sh
+# PopkaPhone on spes: network over the USB cable from the first boot, without usb-moded or ADB.
+# A configfs gadget with one CDC-NCM function, declared as a composite device with IAD
+# (0xEF/0x02/0x01) so that Windows binds its built-in UsbNcm driver (checked with the v4
+# diagnostic on 28.11.2026: VID:PID 1d6b:0104, no driver install). Phone 10.77.0.1/24, the
+# PC gets an address by DHCP (dnsmasq, no gateway, no DNS), as device/naomi-usb on the Pixel.
+#
+#   spes-usbnet run      (service) build and bind the gadget, keep it bound, serve DHCP
+#   spes-usbnet status
+set -eu
+
+CFG=/sys/kernel/config
+G=$CFG/usb_gadget/spes
+C=$G/configs/c.1
+ADDR=10.77.0.1/24
+
+log() { echo "spes-usbnet: $*" >&2; }
+serial() { tr ' ' '\n' < /proc/cmdline | sed -n 's/^androidboot.serialno=//p'; }
+udc() { ls /sys/class/udc 2>/dev/null | head -n1; }
+
+build() {
+    mountpoint -q $CFG || mount -t configfs none $CFG
+    mkdir -p $G
+    echo 0x1d6b > $G/idVendor
+    echo 0x0104 > $G/idProduct
+    echo 0xEF > $G/bDeviceClass
+    echo 0x02 > $G/bDeviceSubClass
+    echo 0x01 > $G/bDeviceProtocol
+    mkdir -p $G/strings/0x409 $C/strings/0x409
+    s=$(serial); echo "${s:-spes}" > $G/strings/0x409/serialnumber
+    echo Xiaomi > $G/strings/0x409/manufacturer
+    echo "Redmi Note 11 PopkaPhone" > $G/strings/0x409/product
+    echo ncm > $C/strings/0x409/configuration
+    mkdir -p $G/functions/ncm.usb0
+    [ -L $C/ncm.usb0 ] || ln -s $G/functions/ncm.usb0 $C/
+}
+
+# Android's init (init.qcom.usb.rc) or usb-moded may bind its own gadget to the only UDC
+bind() {
+    u=$(udc)
+    [ -n "$u" ] || return 1
+    [ "$(cat $G/UDC)" = "$u" ] && return 0
+    for other in $CFG/usb_gadget/*/UDC; do
+        [ "$other" = $G/UDC ] && continue
+        [ -s "$other" ] && { echo "" > "$other" || true; log "unbound ${other%/UDC}"; }
+    done
+    echo "$u" > $G/UDC
+    log "bound to $u"
+}
+
+address() {
+    ifname=$(cat $G/functions/ncm.usb0/ifname 2>/dev/null || echo usb0)
+    [ -e /sys/class/net/"$ifname" ] || return 0
+    ip -4 addr show dev "$ifname" | grep -q "inet $ADDR" || ip addr replace $ADDR dev "$ifname"
+    ip link set "$ifname" up
+}
+
+run() {
+    build
+    n=0
+    until bind; do n=$((n + 1)); [ $n -lt 60 ] || { log "no UDC"; exit 1; }; sleep 1; done
+    address
+    /usr/sbin/dnsmasq --keep-in-foreground --conf-file=/dev/null --port=0 --interface=usb* \
+        --bind-dynamic --dhcp-range=10.77.0.100,10.77.0.254,255.255.255.0,1h --dhcp-option=3 \
+        --dhcp-option=6 --dhcp-authoritative --leasefile-ro --pid-file= --log-facility=- &
+    while sleep 5; do
+        bind || true
+        address || true
+        kill -0 $! 2>/dev/null || { log "dnsmasq exited"; exit 1; }
+    done
+}
+
+case "${1:-}" in
+run) run ;;
+status)
+    echo "UDC: $(cat $G/UDC 2>/dev/null)"
+    ip -4 addr show dev "$(cat $G/functions/ncm.usb0/ifname 2>/dev/null || echo usb0)" 2>/dev/null ;;
+*) echo "usage: $0 run|status" >&2; exit 2 ;;
+esac

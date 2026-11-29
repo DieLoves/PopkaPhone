@@ -1,0 +1,104 @@
+--- a/drivers/input/touchscreen/ft3418_i2c/focaltech_core.c
++++ b/drivers/input/touchscreen/ft3418_i2c/focaltech_core.c
+@@ -1488,23 +1488,24 @@
+ 	fts_ts_suspend(ts_data->dev);
+ }
+ 
+-static int fts_check_dt(struct device_node *np)
++/*
++ * spes: the stock HyperOS device tree (vendor_boot) names the panels "panel1" and
++ * "panel2" (k7_38_0c_0a, k7_38_0c_0b), not "panel" as this driver expects. Look at
++ * "panel" first, then "panel1".."panel4". A listed panel that is not registered yet
++ * defers the probe instead of failing it.
++ */
++static int fts_find_panel(struct device_node *np, const char *prop, bool *defer)
+ {
+ 	int i, count;
+ 	struct device_node *node = NULL;
+ 	struct drm_panel *panel = NULL;
+ 
+-	if (!np)
+-		return -EINVAL;
+-
+-	count = of_count_phandle_with_args(np, "panel", NULL);
+-	if (count <= 0) {
+-		FTS_ERROR("find drm_panel count(%d) fail", count);
+-		return -ENODEV;
+-	}
++	count = of_count_phandle_with_args(np, prop, NULL);
++	if (count <= 0)
++		return -ENOENT;
+ 
+ 	for (i = 0; i < count; i++) {
+-		node = of_parse_phandle(np, "panel", i);
++		node = of_parse_phandle(np, prop, i);
+ 		if (!node)
+ 			continue;
+ 
+@@ -1512,10 +1513,13 @@
+ 		of_node_put(node);
+ 		node = NULL;
+ 
+-		if (IS_ERR(panel))
++		if (IS_ERR(panel)) {
++			if (PTR_ERR(panel) == -EPROBE_DEFER)
++				*defer = true;
+ 			continue;
++		}
+ 
+-		FTS_INFO("find drm_panel successfully");
++		FTS_INFO("find drm_panel successfully (%s[%d])", prop, i);
+ 
+ 		mutex_lock(&fts_panel_lock);
+ 		active_panel = panel;
+@@ -1524,6 +1528,38 @@
+ 		return 0;
+ 	}
+ 
++	return -ENODEV;
++}
++
++static int fts_check_dt(struct device_node *np)
++{
++	static const char * const props[] = {
++		"panel", "panel1", "panel2", "panel3", "panel4"
++	};
++	bool defer = false;
++	bool listed = false;
++	int i, ret;
++
++	if (!np)
++		return -EINVAL;
++
++	for (i = 0; i < ARRAY_SIZE(props); i++) {
++		ret = fts_find_panel(np, props[i], &defer);
++		if (!ret)
++			return 0;
++		if (ret != -ENOENT)
++			listed = true;
++	}
++
++	if (!listed) {
++		FTS_ERROR("no panel/panelN phandles in dt");
++		return -ENODEV;
++	}
++	if (defer) {
++		FTS_INFO("drm_panel not registered yet, defer");
++		return -EPROBE_DEFER;
++	}
++
+ 	FTS_ERROR("no find drm_panel");
+ 	return -ENODEV;
+ }
+@@ -1643,7 +1679,10 @@
+ 			goto err_pdata;
+ 		}
+ 
+-		if (fts_check_dt(ts_data->dev->of_node)) {
++		ret = fts_check_dt(ts_data->dev->of_node);
++		if (ret == -EPROBE_DEFER)
++			goto err_pdata;
++		if (ret) {
+ 			if (!fts_check_default_tp(ts_data->dev->of_node, "qcom,i2c-touch-active"))
+ 				ret = -EPROBE_DEFER;
+ 			else

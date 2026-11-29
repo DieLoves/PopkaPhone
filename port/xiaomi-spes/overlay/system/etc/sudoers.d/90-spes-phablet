@@ -1,0 +1,3 @@
+# PopkaPhone on spes: sudo without a password for phablet, as on the Pixel 5 (bring-up needs root over
+# ssh before the first-run wizard can set a password; ssh itself accepts keys only).
+phablet ALL=(ALL) NOPASSWD: ALL

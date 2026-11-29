@@ -1,0 +1,18 @@
+# Device config for Xiaomi Redmi Note 11 (spes), read by libdeviceinfo. ro.product.device is the GSI
+# name (halium_arm64); the stock vendor reports ro.product.vendor.device=spes.
+SPES:
+  Names:
+    - spes
+    - SPES
+    - halium_arm64
+    - Redmi Note 11
+
+  PrettyName: Xiaomi Redmi Note 11
+  DeviceType: phone
+  # 1080x2400 panel, 6.43"; same grid unit as the Pixel 5 port for now.
+  GridUnit: 21
+  SupportedOrientations:
+    - Portrait
+    - Landscape
+  OfonoPlugin: binder
+  FilesystemEncryption: false

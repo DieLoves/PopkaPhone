@@ -1,0 +1,14 @@
+# PopkaPhone on spes: network over the USB cable (10.77.0.1), port/xiaomi-spes/overlay/.../spes-usbnet
+[Unit]
+Description=PopkaPhone spes: USB NCM network on the cable
+After=sys-kernel-config.mount
+Before=ssh.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/spes-usbnet run
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

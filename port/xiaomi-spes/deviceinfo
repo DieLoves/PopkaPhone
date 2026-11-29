@@ -1,0 +1,46 @@
+# Ubuntu Touch on Redmi Note 11 Global (2201117TG, spes, Snapdragon 680 / bengal-khaje).
+# Halium 11 over the stock HyperOS OS1.0.8.0 vendor (vendor API 30). Only boot.img is built:
+# vendor_boot (stock DTB, vendor cmdline) and dtbo stay stock. See docs/local/spes-*.md.
+deviceinfo_name="Redmi Note 11"
+deviceinfo_manufacturer="Xiaomi"
+deviceinfo_codename="spes"
+deviceinfo_arch="aarch64"
+deviceinfo_halium_version="11"
+deviceinfo_ubuntu_touch_release="24.04-2.x"
+# super is 8.5 GiB; stock vendor_a keeps 1.14 GiB, ~7.36 GiB are free for system_a.
+deviceinfo_system_partition_size="5120M"
+
+# Kernel: xiaomi-spes-devs/android_kernel_xiaomi_spes 5483eeae + real-kernel-metadata.patch +
+# halium.config, the tree booted with `fastboot boot` on 28.11.2026. build.sh puts a copy of it into
+# the work dir under this name, so the generic tools do not clone anything.
+deviceinfo_kernel_source="kernel-spes"
+deviceinfo_kernel_source_branch="local"
+deviceinfo_kernel_defconfig="vendor/bengal-perf_defconfig vendor/xiaomi/spes.config halium.config"
+deviceinfo_kernel_clang_compile="true"
+deviceinfo_kernel_use_lld="true"
+# In-tree dtc: the prebuilt dtc_ext (LineageOS 15.1) fails on this tree's DTS checks
+# ("Unrecognized check name interrupt_provider"). DTBs are built but not used: vendor_boot stays stock.
+deviceinfo_kernel_use_dtc_ext="false"
+# Same Clang as the tested kernel (build.config.common of the tree): android12L-gsi r416183b.
+deviceinfo_kernel_clang_branch="android12L-gsi"
+deviceinfo_kernel_clang_revision="r416183b"
+deviceinfo_kernel_image_name="Image.gz"
+
+# Appended by the bootloader after the stock vendor_boot cmdline
+# (console=ttyMSM0 ... androidboot.hardware=qcom ... loop.max_part=7 buildvariant=user).
+deviceinfo_kernel_cmdline="console=tty0 printk.devkmsg=on androidboot.usbcontroller=4e00000.dwc3 cgroup.memory=nokmem,nosocket selinux=0 androidboot.selinux=permissive systempart=/dev/mapper/system"
+
+# Boot image: header v3 like stock boot.img (os_version/patch level copied from its header).
+deviceinfo_bootimg_header_version="3"
+deviceinfo_bootimg_os_version="12.0.0"
+deviceinfo_bootimg_os_patch_level="2024-10"
+deviceinfo_bootimg_partition_size="100663296"
+deviceinfo_flash_pagesize="4096"
+deviceinfo_flash_offset_base="0x00000000"
+deviceinfo_flash_offset_kernel="0x00008000"
+deviceinfo_flash_offset_ramdisk="0x01000000"
+deviceinfo_flash_offset_second="0x00000000"
+deviceinfo_flash_offset_tags="0x00000100"
+deviceinfo_flash_offset_dtb="0x01f00000"
+deviceinfo_bootimg_qcdt="false"
+deviceinfo_rootfs_image_sector_size="4096"

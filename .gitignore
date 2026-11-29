@@ -11,6 +11,8 @@ secrets/
 __pycache__/
 logs/
 reports/
+# локальные планы и заметки для разработки и ИИ-агентов
+/docs/local/
 # окно трансляции: сборка приложения
 mirror/dist/
 mirror/node_modules/
