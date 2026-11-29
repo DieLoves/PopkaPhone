@@ -1,8 +1,9 @@
-# PopkaPhone on spes: network over the USB cable (10.77.0.1), port/xiaomi-spes/overlay/.../spes-usbnet
+# PopkaPhone on spes: network and ADB over the USB cable (10.77.0.1), port/xiaomi-spes/overlay/.../spes-usbnet
 [Unit]
-Description=PopkaPhone spes: USB NCM network on the cable
+Description=PopkaPhone spes: USB network (NCM) and ADB on the cable
 After=sys-kernel-config.mount
 Before=ssh.service
+Wants=adbd.service
 
 [Service]
 Type=simple

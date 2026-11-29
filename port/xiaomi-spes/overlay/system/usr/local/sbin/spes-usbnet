@@ -1,17 +1,30 @@
 #!/bin/sh
-# PopkaPhone on spes: network over the USB cable from the first boot, without usb-moded or ADB.
-# A configfs gadget with one CDC-NCM function, declared as a composite device with IAD
-# (0xEF/0x02/0x01) so that Windows binds its built-in UsbNcm driver (checked with the v4
-# diagnostic on 28.11.2026: VID:PID 1d6b:0104, no driver install). Phone 10.77.0.1/24, the
-# PC gets an address by DHCP (dnsmasq, no gateway, no DNS), as device/naomi-usb on the Pixel.
+# PopkaPhone on spes: network and ADB over the USB cable from the first boot, without usb-moded.
+# A configfs gadget, declared as a composite device with IAD (0xEF/0x02/0x01) so that Windows
+# binds its built-in UsbNcm driver (checked with the v4 diagnostic on 28.11.2026, no driver
+# install). Functions: ncm.usb0 (CDC-NCM; phone 10.77.0.1/24, the PC gets an address by DHCP:
+# dnsmasq, no gateway, no DNS) and ffs.adb (ADB over FunctionFS, as device/naomi-usb on the Pixel).
 #
-#   spes-usbnet run      (service) build and bind the gadget, keep it bound, serve DHCP
+# ADB on Windows without a driver install: Microsoft OS descriptors are on for the gadget
+# (os_desc, MSFT100); Ubuntu Touch's adbd writes the WINUSB compatible ID and the ADB
+# DeviceInterfaceGUID itself through FunctionFS. Windows remembers per VID/PID/bcdDevice that a
+# device had no OS descriptors (usbflags, needs admin to clear), so bcdDevice was moved off the
+# kernel default 0x0419 when os_desc came in.
+#
+# The FunctionFS instance "adb" can exist once: Android's init creates ffs.adb in its unused
+# gadget g1 (init.qcom.usb.rc), so it is moved here. The gadget can be bound with ADB only after
+# adbd wrote its descriptors (ep1 appears), and the kernel disables the whole gadget when adbd
+# closes, so the loop keeps it in step: adbd ready - network + ADB, otherwise network only.
+#
+#   spes-usbnet run      (service) build and bind the gadget, keep it bound and in step with adbd, DHCP
+#   spes-usbnet ffs      (adbd-prepare) mount FunctionFS for adbd at /dev/usb-ffs/adb
 #   spes-usbnet status
 set -eu
 
 CFG=/sys/kernel/config
 G=$CFG/usb_gadget/spes
 C=$G/configs/c.1
+FFS=/dev/usb-ffs/adb
 ADDR=10.77.0.1/24
 
 log() { echo "spes-usbnet: $*" >&2; }
@@ -21,8 +34,11 @@ udc() { ls /sys/class/udc 2>/dev/null | head -n1; }
 build() {
     mountpoint -q $CFG || mount -t configfs none $CFG
     mkdir -p $G
+    # settings can be written only while the gadget is unbound (a restart of the service)
+    if [ -n "$(cat $G/UDC)" ]; then echo "" > $G/UDC || true; fi
     echo 0x1d6b > $G/idVendor
     echo 0x0104 > $G/idProduct
+    echo 0x0101 > $G/bcdDevice
     echo 0xEF > $G/bDeviceClass
     echo 0x02 > $G/bDeviceSubClass
     echo 0x01 > $G/bDeviceProtocol
@@ -33,19 +49,57 @@ build() {
     echo ncm > $C/strings/0x409/configuration
     mkdir -p $G/functions/ncm.usb0
     [ -L $C/ncm.usb0 ] || ln -s $G/functions/ncm.usb0 $C/
+    echo 1 > $G/os_desc/use
+    echo 0xcd > $G/os_desc/b_vendor_code
+    echo MSFT100 > $G/os_desc/qw_sign
+    [ -L $G/os_desc/c.1 ] || ln -s $C $G/os_desc/
+    take_ffs || log "no ffs.adb: network only"
 }
 
-# Android's init (init.qcom.usb.rc) or usb-moded may bind its own gadget to the only UDC
+# the FunctionFS instance "adb" from Android's g1, where nothing uses it
+take_ffs() {
+    [ -d $G/functions/ffs.adb ] && return 0
+    a=$CFG/usb_gadget/g1/functions/ffs.adb
+    if [ -d "$a" ]; then
+        for l in $CFG/usb_gadget/g1/configs/*/ffs.adb; do
+            [ -L "$l" ] && { log "g1 uses ffs.adb"; return 1; }
+        done
+        rmdir "$a" || return 1
+        log "took ffs.adb from g1"
+    fi
+    mkdir $G/functions/ffs.adb
+}
+
+# Bind the gadget to the only UDC, with ADB if adbd is ready. Android's init or usb-moded may
+# bind its own gadget there: that one is unbound.
 bind() {
     u=$(udc)
     [ -n "$u" ] || return 1
-    [ "$(cat $G/UDC)" = "$u" ] && return 0
+    want=net
+    if [ -e $FFS/ep1 ]; then want=adb; fi
+    have=net
+    if [ -L $C/ffs.adb ]; then have=adb; fi
+    cur=$(cat $G/UDC)
+    if [ "$cur" = "$u" ] && [ $have = $want ]; then return 0; fi
     for other in $CFG/usb_gadget/*/UDC; do
         [ "$other" = $G/UDC ] && continue
-        [ -s "$other" ] && { echo "" > "$other" || true; log "unbound ${other%/UDC}"; }
+        # configfs reports size 4096 for every attribute: test the contents, not -s
+        if [ -n "$(cat "$other" 2>/dev/null)" ]; then echo "" > "$other" || true; log "unbound ${other%/UDC}"; fi
     done
-    echo "$u" > $G/UDC
-    log "bound to $u"
+    if [ -n "$cur" ]; then echo "" > $G/UDC || true; fi
+    if [ $want = adb ]; then
+        [ -L $C/ffs.adb ] || ln -s $G/functions/ffs.adb $C/
+    else
+        rm -f $C/ffs.adb
+    fi
+    if ! echo "$u" > $G/UDC 2>/dev/null; then
+        [ $want = adb ] || return 1
+        log "bind with ADB failed: network only"
+        rm -f $C/ffs.adb
+        want=net
+        echo "$u" > $G/UDC || return 1
+    fi
+    log "bound to $u: $([ $want = adb ] && echo "network + ADB" || echo "network")"
 }
 
 address() {
@@ -53,6 +107,17 @@ address() {
     [ -e /sys/class/net/"$ifname" ] || return 0
     ip -4 addr show dev "$ifname" | grep -q "inet $ADDR" || ip addr replace $ADDR dev "$ifname"
     ip link set "$ifname" up
+}
+
+ffs() {
+    n=0
+    until [ -d $G/functions/ffs.adb ]; do
+        n=$((n + 1)); [ $n -lt 60 ] || { log "no ffs.adb in the gadget"; exit 1; }; sleep 0.5
+    done
+    mkdir -p $FFS
+    chmod 0770 /dev/usb-ffs $FFS
+    chown phablet:phablet /dev/usb-ffs $FFS
+    mountpoint -q $FFS || mount -t functionfs adb $FFS -o uid=phablet,gid=phablet
 }
 
 run() {
@@ -63,7 +128,7 @@ run() {
     /usr/sbin/dnsmasq --keep-in-foreground --conf-file=/dev/null --port=0 --interface=usb* \
         --bind-dynamic --dhcp-range=10.77.0.100,10.77.0.254,255.255.255.0,1h --dhcp-option=3 \
         --dhcp-option=6 --dhcp-authoritative --leasefile-ro --pid-file= --log-facility=- &
-    while sleep 5; do
+    while sleep 2; do
         bind || true
         address || true
         kill -0 $! 2>/dev/null || { log "dnsmasq exited"; exit 1; }
@@ -72,8 +137,9 @@ run() {
 
 case "${1:-}" in
 run) run ;;
+ffs) ffs ;;
 status)
-    echo "UDC: $(cat $G/UDC 2>/dev/null)"
+    echo "UDC: $(cat $G/UDC 2>/dev/null)  ADB: $([ -L $C/ffs.adb ] && echo on || echo off)"
     ip -4 addr show dev "$(cat $G/functions/ncm.usb0/ifname 2>/dev/null || echo usb0)" 2>/dev/null ;;
-*) echo "usage: $0 run|status" >&2; exit 2 ;;
+*) echo "usage: $0 run|ffs|status" >&2; exit 2 ;;
 esac
