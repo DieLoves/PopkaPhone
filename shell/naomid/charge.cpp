@@ -1,6 +1,8 @@
 #include "charge.h"
+#include "device_profile.h"
 
 #include <QDateTime>
+#include <QDir>
 #include <QFile>
 #include <QHash>
 #include <QLoggingCategory>
@@ -13,7 +15,16 @@ Q_LOGGING_CATEGORY(lcCharge, "naomid.charge")
 
 namespace {
 
-const char CHARGER[] = "/sys/devices/platform/soc/soc:google,charger/";
+// зарядник с порогами (google_charger у Pixel 5) — из профиля устройства (device_profile.h, NAOMI_DEV_CHARGER), со «/»
+// на конце; "" — порогов у телефона нет (spes: nopmi_chg + max77729): заряд до 100 %, коридор не держим
+const QString &charger()
+{
+    static const QString dir = [] {
+        const QString d = naomi::device::charger();
+        return !d.isEmpty() && QDir(d).exists() ? d + QLatin1Char('/') : QString();
+    }();
+    return dir;
+}
 const char BATTERY[] = "/sys/class/power_supply/battery/";
 // кабель: VBUS есть (present). Не online: пока ядро спускает батарею к верху, оно отключает вход, и online — 0
 const char USB_PRESENT[] = "/sys/class/power_supply/usb/present";
@@ -127,6 +138,8 @@ Charge::Charge(QObject *parent)
     connect(&m_soon, &QTimer::timeout, this, &Charge::tick);
     bus().connect(UPOWER, DISPLAY_DEVICE, "org.freedesktop.DBus.Properties", "PropertiesChanged", this,
                   SLOT(onUPower(QString,QVariantMap,QStringList)));
+    if (charger().isEmpty())
+        qCInfo(lcCharge, "порогов заряда у этого телефона нет (профиль устройства) — заряд до 100 %%, коридор не держу");
     applyDefender();
     QMetaObject::invokeMethod(this, &Charge::tick, Qt::QueuedConnection);
 }
@@ -173,7 +186,9 @@ void Charge::setCal(Cal phase, bool isNew)
 // успехом. Порядок start = 0 → stop → start проходит из любой прежней пары; потом — перечитать
 bool Charge::writeLevels(int stopLevel, int startLevel)
 {
-    const QString c = CHARGER;
+    const QString &c = charger();
+    if (c.isEmpty())
+        return false;   // порогов нет (профиль устройства)
     if (sysNum(c + "charge_stop_level", -1) == stopLevel && sysNum(c + "charge_start_level", -1) == startLevel)
         return true;
     writeSys(c + "charge_start_level", "0");
@@ -193,7 +208,9 @@ bool Charge::writeLevels(int stopLevel, int startLevel)
 // когда предела нет («Без предела», «один раз», калибровка)
 void Charge::applyDefender()
 {
-    const QString path = QString(CHARGER) + "bd_temp_dry_run";
+    if (charger().isEmpty())
+        return;   // нет зарядника google_charger — нет и его защиты
+    const QString path = charger() + "bd_temp_dry_run";
     const QByteArray want = defender() ? "0" : "1";
     if (readSys(path) != want && !writeSys(path, want))
         qCWarning(lcCharge, "bd_temp_dry_run не записать");
@@ -341,8 +358,9 @@ void Charge::tick()
     if (startLevel >= stopLevel)
         startLevel = std::max(0, stopLevel - 1);
     writeLevels(stopLevel, startLevel);
-    set("Stop", int(sysNum(QString(CHARGER) + "charge_stop_level", 100)));
-    set("Start", int(sysNum(QString(CHARGER) + "charge_start_level", 0)));
+    // порогов нет — в ядре «как с завода»: до 100 %, снова сразу
+    set("Stop", charger().isEmpty() ? 100 : int(sysNum(charger() + "charge_stop_level", 100)));
+    set("Start", charger().isEmpty() ? 0 : int(sysNum(charger() + "charge_start_level", 0)));
     set("Warm", warmNow);
     set("LastFull", m_lastFull);
 

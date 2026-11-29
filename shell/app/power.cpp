@@ -1,4 +1,5 @@
 #include "power.h"
+#include "device_profile.h"
 
 #include <QFile>
 #include <QGuiApplication>
@@ -19,17 +20,20 @@
 Q_LOGGING_CATEGORY(lcPower, "naomi.power")
 
 namespace {
-const char kBacklight[] = "/sys/class/backlight/panel0-backlight/brightness";
-const char kBacklightMax[] = "/sys/class/backlight/panel0-backlight/max_brightness";
-// Контроллер касаний: после выключения экрана он сбрасывает настройки — фильтр движения снова
-// включён (docs/SHELL.md, «Касания»). Права на запись даёт shell-prepare (группа android_input).
-// В малом питании панели ядро усыпляет контроллер и отдаёт его сопроцессору датчиков (SLPI) — касания
-// до нас не доходят; force_touch_active,1 держит его у процессора: и там касание экрана будит.
-const char kTouchCmd[] = "/sys/class/sec/tsp/cmd";
-// Датчик отпечатка (fpc1020): на каждое его прерывание — касание пальцем — ядро будит читающих этот файл
-// (sysfs_notify, poll с POLLPRI). Служба отпечатков Android держит датчик в режиме навигации: прерывания
-// идут и без запроса отпечатка. Права на чтение даёт shell-prepare (группа android_input).
-const char kFingerIrq[] = "/sys/devices/platform/soc/soc:fp_fpc1020/irq";
+// Пути железа — из профиля устройства (device_profile.h; без профиля — Pixel 5):
+// - подсветка панели: каталог с brightness и max_brightness;
+// - контроллер касаний (Pixel 5 — sec_ts): после выключения экрана он сбрасывает настройки — фильтр движения снова
+//   включён (docs/SHELL.md, «Касания»). Права на запись даёт shell-prepare (группа android_input). В малом питании
+//   панели ядро усыпляет контроллер и отдаёт его сопроцессору датчиков (SLPI) — касания до нас не доходят;
+//   force_touch_active,1 держит его у процессора: и там касание экрана будит. Нет в профиле — команд не шлём;
+// - датчик отпечатка (Pixel 5 — fpc1020): на каждое его прерывание — касание пальцем — ядро будит читающих этот файл
+//   (sysfs_notify, poll с POLLPRI). Служба отпечатков Android держит датчик в режиме навигации: прерывания идут и
+//   без запроса отпечатка. Права на чтение даёт shell-prepare (группа android_input). Нет в профиле — из AOD будят
+//   экран и кнопка.
+QString backlightFile(const char *name)
+{
+    return naomi::device::backlight() + QLatin1Char('/') + QLatin1String(name);
+}
 const int kXkbPowerOff = 124;   // KEY_POWER (116) + 8 — на случай, если Qt не узнает клавишу
 const int kXkbVolumeDown = 122; // KEY_VOLUMEDOWN (114) + 8
 const int kXkbVolumeUp = 123;   // KEY_VOLUMEUP (115) + 8
@@ -105,15 +109,16 @@ private:
                 return;   // выход, всё записано
             const QByteArray value = QByteArray::number(std::exchange(m_value, -1));
             lock.unlock();
-            QFile f(kBacklight);
+            QFile f(m_path);
             if (f.open(QIODevice::WriteOnly))
                 f.write(value);
             else
-                qCWarning(lcPower, "нет доступа к яркости %s", kBacklight);
+                qCWarning(lcPower, "нет доступа к яркости %s", qPrintable(m_path));
             lock.lock();
         }
     }
 
+    const QString m_path = backlightFile("brightness");   // до потока: он читает его сразу
     std::mutex m_mutex;
     std::condition_variable m_wake;
     int m_value = -1;
@@ -140,7 +145,7 @@ Power::Power()
     , m_settings("naomi", "shell")
     , m_backlight(std::make_unique<BacklightWriter>())
 {
-    if (QFile f(kBacklightMax); f.open(QIODevice::ReadOnly))
+    if (QFile f(backlightFile("max_brightness")); f.open(QIODevice::ReadOnly))
         m_maxBacklight = qMax(1, f.readAll().trimmed().toInt());
     m_manual = m_brightness = m_settings.value("display/brightness", 0.6).toReal();
     m_auto = m_settings.value("display/auto", true).toBool();
@@ -169,9 +174,12 @@ Power::Power()
     writeBacklight();
     m_aodCurve.addCubicBezierSegment(QPointF(0.4, 0), QPointF(0.2, 1), QPointF(1, 1));
 
-    m_fingerFd = ::open(kFingerIrq, O_RDONLY | O_CLOEXEC);
-    if (m_fingerFd < 0) {
-        qCWarning(lcPower, "нет доступа к датчику отпечатка %s — из AOD будят только экран и кнопка", kFingerIrq);
+    const QString finger = naomi::device::fingerIrq();
+    m_fingerFd = finger.isEmpty() ? -1 : ::open(QFile::encodeName(finger).constData(), O_RDONLY | O_CLOEXEC);
+    if (finger.isEmpty()) {
+        qCInfo(lcPower, "датчика отпечатка в профиле нет — из AOD будят только экран и кнопка");
+    } else if (m_fingerFd < 0) {
+        qCWarning(lcPower, "нет доступа к датчику отпечатка %s — из AOD будят только экран и кнопка", qPrintable(finger));
     } else {
         m_finger = new QSocketNotifier(m_fingerFd, QSocketNotifier::Exception, this);
         m_finger->setEnabled(false);
@@ -196,7 +204,7 @@ void Power::readFingerIrq()
 {
     char buf[8];
     if (::lseek(m_fingerFd, 0, SEEK_SET) < 0 || ::read(m_fingerFd, buf, sizeof buf) < 0)
-        qCWarning(lcPower, "датчик отпечатка: чтение %s не удалось", kFingerIrq);
+        qCWarning(lcPower, "датчик отпечатка: чтение %s не удалось", qPrintable(naomi::device::fingerIrq()));
 }
 
 void Power::attach(QWindow *window)
@@ -586,11 +594,14 @@ void Power::applyTouchSettings()
 
 void Power::touchCommand(const char *command)
 {
-    QFile f(kTouchCmd);
+    static const QString path = naomi::device::touchCommand();
+    if (path.isEmpty())
+        return;   // у этого сенсора команд нет (профиль устройства)
+    QFile f(path);
     if (f.open(QIODevice::WriteOnly))
         f.write(command);
     else
-        qCWarning(lcPower, "нет доступа к контроллеру касаний %s", kTouchCmd);
+        qCWarning(lcPower, "нет доступа к контроллеру касаний %s", qPrintable(path));
 }
 
 bool Power::eventFilter(QObject *, QEvent *event)

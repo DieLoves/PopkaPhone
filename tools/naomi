@@ -80,6 +80,7 @@ import shlex
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -242,16 +243,31 @@ def remember_wifi():
             json.dump(info, f, indent=1)
 
 
+def push_bytes(local):
+    """Содержимое файла для телефона. Скрипты и профили из device/ — с концами строк LF: в рабочей копии на Windows
+    (core.autocrlf) они CRLF, и sh на телефоне читает CR частью команд и значений. Двоичное (есть NUL) — как есть."""
+    with open(local, "rb") as f:
+        data = f.read()
+    device = os.path.join(ROOT, "device")
+    if os.path.commonpath([os.path.abspath(local), device]) == device and b"\0" not in data:
+        data = data.replace(b"\r\n", b"\n")
+    return data
+
+
 def push(local, remote):
     """Скопировать файл на телефон: по SSH (кабель или Wi-Fi), если он есть, иначе через ADB."""
+    data = push_bytes(local)
     if ssh_ok():
-        with open(local, "rb") as f:
-            p = subprocess.run(ssh_argv(f"cat > {remote}"), stdin=f, capture_output=True)
+        p = subprocess.run(ssh_argv(f"cat > {remote}"), input=data, capture_output=True)
         if p.returncode != 0:
             die(f"не скопировать {local}: {p.stderr.decode().strip()}")
         return True
     need_device()
-    adb("push", local, remote)
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = os.path.join(tmp, os.path.basename(local))
+        with open(copy, "wb") as f:
+            f.write(data)
+        adb("push", copy, remote)
     return False
 
 
@@ -460,7 +476,8 @@ def cmd_install(args):
     if not ssh_ok():
         die("нужен SSH (tools/naomi access)")
     ssh_run(f"mkdir -p {PHONE}/bin")
-    for f in ("install-shell.sh", "shell-prepare", "safescreen.py", "hwcspike.py", "blackbox.py"):
+    for f in ("install-shell.sh", "shell-prepare", "safescreen.py", "hwcspike.py", "blackbox.py",
+              "profile-redfin.env", "profile-spes.env"):   # профили устройств: install-shell.sh выбирает свой
         push(os.path.join(ROOT, "device", f), f"{PHONE}/bin/{f}")
     action = "uninstall" if args[:1] == ["uninstall"] else "install"
     ssh_run(f"sudo -n sh {PHONE}/bin/install-shell.sh {action}")

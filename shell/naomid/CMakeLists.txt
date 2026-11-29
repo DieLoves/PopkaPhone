@@ -17,5 +17,6 @@ add_executable(naomid main.cpp
     android.cpp android.h
     ${CMAKE_SOURCE_DIR}/app/dbus_plain.cpp ${CMAKE_SOURCE_DIR}/app/dbus_plain.h
     ${CMAKE_SOURCE_DIR}/app/unix_signals.cpp ${CMAKE_SOURCE_DIR}/app/unix_signals.h)
-target_include_directories(naomid PRIVATE ${CMAKE_SOURCE_DIR}/app)
+# профиль устройства (device_profile.h) — общий с оболочкой, в display
+target_include_directories(naomid PRIVATE ${CMAKE_SOURCE_DIR}/app ${CMAKE_SOURCE_DIR}/display)
 target_link_libraries(naomid PRIVATE Qt6::Core Qt6::DBus)

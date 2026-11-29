@@ -141,7 +141,7 @@ private:
     QElapsedTimer m_aodClock;               // со второго кадра хода
     qreal m_awake = 0.6;                    // яркость до AOD — к ней ход назад
     qreal m_aodT = 0;                       // мс хода: по кадру панели за кадр
-    int m_fingerFd = -1;                    // прерывание датчика отпечатка (kFingerIrq)
+    int m_fingerFd = -1;                    // прерывание датчика отпечатка (профиль устройства: NAOMI_DEV_FINGER_IRQ)
     QSocketNotifier *m_finger = nullptr;    // включён только в AOD
     qreal m_brightness = 0.6;
     qreal m_manual = 0.6;                   // выбор рукой без автояркости

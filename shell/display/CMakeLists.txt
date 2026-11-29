@@ -1,10 +1,11 @@
-# eglfs_naomi — драйвер экрана Qt для Pixel 5: HWC2 через libhybris, 90 Гц, учёт кадров.
+# eglfs_naomi — драйвер экрана Qt для телефона на Halium (Pixel 5, spes): HWC2 через libhybris, 90 Гц, учёт кадров.
 # Подключается так: QT_QPA_PLATFORM=eglfs QT_QPA_EGLFS_INTEGRATION=eglfs_naomi,
 # QT_PLUGIN_PATH=<сборка>/plugins (tools/naomi run делает это сам).
 add_library(eglfs_naomi MODULE
     naomi_hwc.cpp naomi_hwc.h
     present_timer.cpp present_timer.h
     naomi_display.h
+    device_profile.h
     eglfs_naomi.json)
 target_link_libraries(eglfs_naomi PRIVATE
     Qt6::EglFSDeviceIntegrationPrivate Qt6::GuiPrivate PkgConfig::HYBRIS

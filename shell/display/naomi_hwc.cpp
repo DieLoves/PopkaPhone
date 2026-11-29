@@ -1,4 +1,5 @@
 #include "naomi_hwc.h"
+#include "device_profile.h"
 #include "naomi_display.h"
 
 #include <QtCore/QDateTime>
@@ -34,10 +35,41 @@ NaomiHwcIntegration *NaomiHwcIntegration::s_instance = nullptr;
 
 namespace {
 
-// Режимы панели Pixel 5 (redfin), как их отдаёт composer: id 0 — 60 Гц, id 1 — 90 Гц.
-// Проверено device/hwcspike.py; docs/DISPLAY.md.
-hwc2_config_t configForHz(int hz) { return hz >= 75 ? 1 : 0; }
-int otherHz(int hz) { return hz >= 75 ? 60 : 90; }
+// Режимы панели «частота → id режима composer» — из профиля устройства (device_profile.h, NAOMI_DEV_MODES). У Pixel 5
+// (redfin) id 0 — 60 Гц, id 1 — 90 Гц (проверено device/hwcspike.py; docs/DISPLAY.md); у spes известен только id 0 —
+// 90 Гц. Частоты нет в профиле — режим не включаем.
+struct PanelMode { int hz; hwc2_config_t id; };
+const QList<PanelMode> &panelModes()
+{
+    static const QList<PanelMode> modes = [] {
+        QList<PanelMode> out;
+        for (const auto &[hz, id] : naomi::device::displayModes()) {
+            bool hzOk = false, idOk = false;
+            const PanelMode m{hz.toInt(&hzOk), hwc2_config_t(id.toUInt(&idOk))};
+            if (hzOk && idOk && m.hz > 0)
+                out.append(m);
+        }
+        return out;
+    }();
+    return modes;
+}
+bool configForHz(int hz, hwc2_config_t *id)
+{
+    for (const PanelMode &m : panelModes())
+        if (m.hz == hz) {
+            *id = m.id;
+            return true;
+        }
+    return false;
+}
+// другой режим панели — для «толчка» (driveRefresh); 0 — другого нет
+int otherHz(int hz)
+{
+    for (const PanelMode &m : panelModes())
+        if (m.hz != hz)
+            return m.hz;
+    return 0;
+}
 
 // Сколько кадров ждать после смены режима, прежде чем мерить, и сколько интервалов мерить.
 constexpr int kSettleFrames = 12;
@@ -191,15 +223,17 @@ void NaomiHwcIntegration::readActiveConfig()
     if (!c)
         qFatal("naomi.hwc: нет активного режима дисплея");
     m_size = QSize(c->width, c->height);
-    // dpi из composer; если пустой — паспорт Pixel 5: 432 точки на дюйм
-    const qreal dpiX = c->dpiX > 1 ? c->dpiX : 432, dpiY = c->dpiY > 1 ? c->dpiY : 432;
+    // dpi из composer; если пустой — паспорт панели из профиля устройства (Pixel 5 — 432, spes — 409)
+    const qreal dpi = naomi::device::dpi();
+    const qreal dpiX = c->dpiX > 1 ? c->dpiX : dpi, dpiY = c->dpiY > 1 ? c->dpiY : dpi;
     m_physicalMm = QSizeF(c->width / dpiX * 25.4, c->height / dpiY * 25.4);
     free(c);
 }
 
 bool NaomiHwcIntegration::requestRefresh(int hz)
 {
-    if (!m_setConfigSym || (hz != 60 && hz != 90))
+    hwc2_config_t id;
+    if (!m_setConfigSym || !configForHz(hz, &id))
         return false;
     m_requestHz = hz;
     return true;
@@ -208,11 +242,16 @@ bool NaomiHwcIntegration::requestRefresh(int hz)
 // Поток отрисовки. Внутренний setActiveConfigWithConstraints (в C API libhybris его нет).
 bool NaomiHwcIntegration::applyConfig(int hz)
 {
+    hwc2_config_t id;
+    if (!configForHz(hz, &id)) {
+        qCWarning(lcNaomiHwc, "режима %d Гц в профиле устройства нет", hz);
+        return false;
+    }
     void *hwcDisplay = *reinterpret_cast<void **>(m_display);  // hwc2_compat_display { HWC2::Display *self; }
     VsyncConstraints constraints{0, false};
     VsyncTimeline timeline{};
     const int32_t err = reinterpret_cast<SetActiveConfigFn>(m_setConfigSym)(
-        hwcDisplay, configForHz(hz), &constraints, &timeline);
+        hwcDisplay, id, &constraints, &timeline);
     if (err != 0)
         qCWarning(lcNaomiHwc, "режим %d Гц: composer отказал (ошибка %d)", hz, err);
     return err == 0;
@@ -268,7 +307,7 @@ void NaomiHwcIntegration::driveRefresh()
                m_switch == Switch::Resettling ? " (после толчка)" : "");
         m_switch = Switch::Idle;
         m_rechecks = 0;
-    } else if (m_switch == Switch::Settling) {
+    } else if (m_switch == Switch::Settling && otherHz(m_targetHz)) {
         qCInfo(lcNaomiHwc, "частота %d Гц: панель даёт %.2f мс — толчок через %d Гц", m_targetHz,
                measuredMs, otherHz(m_targetHz));
         applyConfig(otherHz(m_targetHz));

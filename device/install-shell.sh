@@ -2,7 +2,10 @@
 # НаомиФон — установить оболочку в систему телефона (от root) или убрать.
 #   sudo sh install-shell.sh install     службы naomid, naomi-shell и naomi-safe, автозапуск, repowerd — выкл.
 #   sudo sh install-shell.sh uninstall   вернуть как было (кроме выключенного Lomiri — это lomiri.sh)
-# Файлы берёт из того же каталога: shell-prepare, safescreen.py, hwcspike.py (их кладёт tools/naomi install).
+# Файлы берёт из того же каталога: shell-prepare, safescreen.py, hwcspike.py, profile-*.env (их кладёт tools/naomi
+# install). Профиль устройства (что за железо и где оно в sysfs) — profile-<устройство>.env по getprop
+# (ro.product.vendor.device, затем ro.product.device; NAOMI_DEVICE=… — выбрать самому) → $LIB/device.env: его читают
+# службы (EnvironmentFile) и shell-prepare. Профиля нет — redfin (Pixel 5), как было до профилей.
 # Сама оболочка — сборка в /home/phablet/naomi/build (tools/naomi build); службе нужен только путь.
 # Служба железа naomid работает от root — её программа копируется из сборки в $LIB (из домашней папки
 # root ничего не запускает).
@@ -37,6 +40,15 @@ install_runtime() {
     echo "рантайм композитора: $(echo $RUNTIME | wc -w) пакетов, поставлено сейчас $(echo $files | wc -w)"
 }
 
+# какой профиль: имя устройства → файл profile-<имя>.env рядом
+pick_profile() {
+    for name in ${NAOMI_DEVICE:-} $(getprop ro.product.vendor.device 2>/dev/null) $(getprop ro.product.device 2>/dev/null); do
+        [ -f "$SRC/profile-$name.env" ] && { echo "$SRC/profile-$name.env"; return; }
+    done
+    echo "профиля для этого устройства нет — беру redfin (Pixel 5)" >&2
+    echo "$SRC/profile-redfin.env"
+}
+
 rw() {
     mount -o remount,rw /
     trap 'sync; mount -o remount,ro / || echo "внимание: корень остался на запись" >&2' EXIT
@@ -44,6 +56,15 @@ rw() {
 
 case "${1:-}" in
 install)
+    PROFILE=$(pick_profile)
+    [ -f "$PROFILE" ] || { echo "нет $PROFILE — профили кладёт tools/naomi install" >&2; exit 1; }
+    . "$PROFILE"
+    # Автосон порта (spes: spes-autosuspend с загрузки): без repowerd телефон при включённом экране никто не держит
+    # бодрым — уснёт под пальцем. Пока naomid не держит wakelock сам (docs/local/spes-stage-4-plan.md, п. 2), не ставим
+    if [ "${NAOMI_DEV_AUTOSUSPEND:-0}" = 1 ]; then
+        echo "$NAOMI_DEV_NAME: автосон включён портом, а wakelock в naomid ещё не сделан — установка остановлена" >&2
+        exit 1
+    fi
     rw
     # Журнал systemd — в памяти: на корне (3,4 ГБ, только для чтения) он дорос до 216 МБ и забил его
     # до 100% — писал, пока корень был открыт на запись.
@@ -56,6 +77,8 @@ install)
     mkdir -p "$LIB" /etc/systemd/logind.conf.d
     install -m 755 "$SRC/shell-prepare" "$LIB/shell-prepare"
     install -m 644 "$SRC/safescreen.py" "$SRC/hwcspike.py" "$SRC/blackbox.py" "$LIB/"
+    install -m 644 "$PROFILE" "$LIB/device.env"
+    echo "профиль устройства: $NAOMI_DEV_NAME (${PROFILE##*/})"
     [ -x "$BUILD/naomid/naomid" ] || { echo "нет $BUILD/naomid/naomid — сначала tools/naomi build" >&2; exit 1; }
     install -m 755 "$BUILD/naomid/naomid" "$LIB/naomid"
 
@@ -86,6 +109,7 @@ EOF
 # НаомиФон — служба железа (docs/NAOMID.md)
 [Unit]
 Description=NaomiPhone hardware service
+ConditionPathExists=/usr/local/lib/naomi/naomid
 After=dbus.service NetworkManager.service ofono.service upower.service bluetooth.service
 Before=naomi-shell.service
 
@@ -97,6 +121,8 @@ BusName=org.naomi.Phone
 RuntimeDirectory=naomid
 RuntimeDirectoryMode=0700
 ExecStartPre=-+/usr/bin/install -m 600 /home/phablet/.config/pulse/cookie /run/naomid/pulse-cookie
+# профиль устройства (install-shell.sh): зарядник, ядра
+EnvironmentFile=-/usr/local/lib/naomi/device.env
 ExecStart=/usr/local/lib/naomi/naomid
 Restart=on-failure
 RestartSec=1
@@ -122,7 +148,7 @@ EOF
     # округляет до 851 — касание «ниже окна» выбрасывается целиком, и смах «домой» от самого края не срабатывал
     # (docs/SHELL.md, «Жест от самого края»). Сжатие по высоте на 0,05 % — внизу меньше точки панели.
     printf '%s\n' '# НаомиФон: последний ряд сенсора — внутрь окна оболочки (docs/SHELL.md, «Жест от самого края»)' \
-        'ACTION=="add|change", KERNEL=="event*", ATTRS{name}=="sec_touchscreen|naomi-virtual-touch", ENV{LIBINPUT_CALIBRATION_MATRIX}="1 0 0 0 0.9995 0"' \
+        'ACTION=="add|change", KERNEL=="event*", ATTRS{name}=="'"${NAOMI_DEV_TOUCH_NAME:-sec_touchscreen}"'|naomi-virtual-touch", ENV{LIBINPUT_CALIBRATION_MATRIX}="1 0 0 0 0.9995 0"' \
         > "$TOUCH_RULE"
     udevadm control --reload
     udevadm trigger --action=change --subsystem-match=input
@@ -146,6 +172,9 @@ EOF
 # НаомиФон — оболочка (docs/SHELL.md, «Служба»)
 [Unit]
 Description=NaomiPhone shell
+# корень перепрошили — /usr/local/lib/naomi стёрт, а юниты в /etc живы: не стартовать (и не падать в безопасный
+# режим без его заглушки), пока tools/naomi install не поставит снова
+ConditionPathExists=/usr/local/lib/naomi/naomid
 After=lxc-android-config.service user@32011.service
 Wants=lxc-android-config.service user@32011.service
 Conflicts=naomi-safe.service
@@ -163,6 +192,8 @@ Environment=EGL_PLATFORM=hwcomposer QT_QPA_PLATFORM=eglfs QT_QPA_EGLFS_INTEGRATI
 Environment=QT_QPA_EGLFS_HIDECURSOR=1 QT_PLUGIN_PATH=/home/phablet/naomi/build/plugins
 Environment=XDG_RUNTIME_DIR=/run/user/32011 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/32011/bus
 Environment=NAOMI_FRAMESTATS=1
+# профиль устройства (install-shell.sh): пути железа — оболочке и shell-prepare; shell.env — после, он главнее
+EnvironmentFile=-/usr/local/lib/naomi/device.env
 EnvironmentFile=-/home/phablet/naomi/shell.env
 ExecStartPre=+/usr/local/lib/naomi/shell-prepare
 ExecStart=/home/phablet/naomi/build/app/naomi-shell
@@ -227,11 +258,14 @@ uninstall)
     systemctl disable --now naomi-shell.service naomid.service naomi-blackbox.service >/dev/null 2>&1 || true
     systemctl stop naomi-safe.service 2>/dev/null || true
     # пороги заряда, что ставила naomid (docs/NAOMID.md, «Заряд»), — как с завода: без предела, защита ядра от жары
-    # «вхолостую»
-    CHG=/sys/devices/platform/soc/soc:google,charger
-    echo 0 > "$CHG/charge_start_level" 2>/dev/null || true
-    echo 100 > "$CHG/charge_stop_level" 2>/dev/null || true
-    echo 1 > "$CHG/bd_temp_dry_run" 2>/dev/null || true
+    # «вхолостую». Зарядник — из профиля устройства (профиля нет — Pixel 5; пусто — порогов нет)
+    [ ! -f "$LIB/device.env" ] || . "$LIB/device.env"
+    CHG=${NAOMI_DEV_CHARGER-/sys/devices/platform/soc/soc:google,charger}
+    if [ -n "$CHG" ]; then
+        echo 0 > "$CHG/charge_start_level" 2>/dev/null || true
+        echo 100 > "$CHG/charge_stop_level" 2>/dev/null || true
+        echo 1 > "$CHG/bd_temp_dry_run" 2>/dev/null || true
+    fi
     rm -f "$UNITS/naomi-shell.service" "$UNITS/naomi-safe.service" "$UNITS/naomid.service" "$UNITS/naomi-blackbox.service" \
           /etc/systemd/logind.conf.d/90-naomi.conf /etc/systemd/journald.conf.d/90-naomi.conf "$BUS_POLICY" "$TOUCH_RULE" \
           "$PA_DROPIN" "$NM_WLAN1" "$BT_DROPIN"

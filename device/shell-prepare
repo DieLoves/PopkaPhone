@@ -23,6 +23,8 @@
 #    когда уже поздно: программа, которой нужна страница, останавливается и освобождает память сама (за загрузку игры
 #    Android — 14–65 таких остановок). Запас 32 МБ и ранний старт фоновой очистки (порог 181 МБ, цель 330 МБ из 7,4 ГБ)
 #    — остановок 0.
+# Пути железа — из профиля устройства (device/profile-*.env → /usr/local/lib/naomi/device.env; службе — EnvironmentFile):
+# переменная не задана — путь Pixel 5, задана пустой — у телефона такого нет, пропустить.
 set -u
 
 for i in $(seq 1 60); do
@@ -30,14 +32,16 @@ for i in $(seq 1 60); do
     sleep 0.5
 done
 
-BL=/sys/class/backlight/panel0-backlight/brightness
-TSP=/sys/class/sec/tsp
+BL=${NAOMI_DEV_BACKLIGHT-/sys/class/backlight/panel0-backlight}/brightness
+TSP_CMD=${NAOMI_DEV_TOUCH_CMD-/sys/class/sec/tsp/cmd}
+FP_IRQ=${NAOMI_DEV_FINGER_IRQ-/sys/devices/platform/soc/soc:fp_fpc1020/irq}
 chgrp video "$BL" && chmod 664 "$BL"
-chgrp android_input "$TSP/cmd" && chmod 220 "$TSP/cmd"
-FP_IRQ=/sys/devices/platform/soc/soc:fp_fpc1020/irq
-chgrp android_input "$FP_IRQ" && chmod 640 "$FP_IRQ"
+if [ -n "$TSP_CMD" ]; then
+    chgrp android_input "$TSP_CMD" && chmod 220 "$TSP_CMD"
+    echo set_continuous_report_enable,1 > "$TSP_CMD" 2>/dev/null || true
+fi
+[ -z "$FP_IRQ" ] || { chgrp android_input "$FP_IRQ" && chmod 640 "$FP_IRQ"; }
 ENC=$(readlink -f /dev/video/venus_enc 2>/dev/null) && [ -c "$ENC" ] && chgrp video "$ENC" && chmod 660 "$ENC"
-echo set_continuous_report_enable,1 > "$TSP/cmd" 2>/dev/null || true
 setprop ctl.stop vendor.pixelstats_vendor 2>/dev/null || true
 
 DISK=$(awk '$2 == "/userdata" { print $1; exit }' /proc/mounts | sed -E 's|^/dev/||; s|[0-9]+$||')

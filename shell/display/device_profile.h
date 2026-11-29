@@ -1,0 +1,62 @@
+// НаомиФон — профиль устройства: что у этого телефона за железо и где оно в sysfs.
+// Профиль — файл device/profile-<устройство>.env (KEY=VALUE); install-shell.sh выбирает его по getprop и кладёт в
+// /usr/local/lib/naomi/device.env, службы naomi-shell и naomid читают его как EnvironmentFile, shell-prepare — из
+// окружения службы. Здесь — чтение тех же переменных в коде.
+//
+// Переменная не задана — значение Pixel 5 (redfin), под который оболочка писалась: без профиля всё как раньше.
+// Задана пустой — у этого телефона такого нет (например, NAOMI_DEV_TOUCH_CMD у spes): код эту часть пропускает.
+#pragma once
+
+#include <QByteArray>
+#include <QList>
+#include <QPair>
+#include <QString>
+#include <QStringList>
+#include <QtGlobal>
+
+namespace naomi::device {
+
+inline QString value(const char *name, const char *pixelDefault)
+{
+    return qEnvironmentVariableIsSet(name) ? qEnvironmentVariable(name) : QString::fromUtf8(pixelDefault);
+}
+
+// каталог подсветки панели (brightness, max_brightness)
+inline QString backlight() { return value("NAOMI_DEV_BACKLIGHT", "/sys/class/backlight/panel0-backlight"); }
+// команды контроллера касаний (Samsung sec_ts: «force_touch_active,1» и т. п.); "" — нет
+inline QString touchCommand() { return value("NAOMI_DEV_TOUCH_CMD", "/sys/class/sec/tsp/cmd"); }
+// прерывание датчика отпечатка (sysfs_notify на каждое касание пальцем); "" — нет
+inline QString fingerIrq() { return value("NAOMI_DEV_FINGER_IRQ", "/sys/devices/platform/soc/soc:fp_fpc1020/irq"); }
+// зарядник с порогами charge_start_level / charge_stop_level / bd_temp_dry_run (google_charger); "" — порогов нет
+inline QString charger() { return value("NAOMI_DEV_CHARGER", "/sys/devices/platform/soc/soc:google,charger"); }
+
+// dpi панели, если composer его не отдал
+inline qreal dpi()
+{
+    bool ok = false;
+    const qreal v = value("NAOMI_DEV_DPI", "432").toDouble(&ok);
+    return ok && v > 1 ? v : 432;
+}
+
+// пары «через пробел»: "a:b c:d" → {(a, b), (c, d)}; пустые и кривые пропускаются
+inline QList<QPair<QString, QString>> pairs(const char *name, const char *pixelDefault)
+{
+    QList<QPair<QString, QString>> out;
+    const QStringList items = value(name, pixelDefault).split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    for (const QString &item : items) {
+        const qsizetype colon = item.indexOf(QLatin1Char(':'));
+        if (colon > 0 && colon + 1 < item.size())
+            out.append({item.left(colon), item.mid(colon + 1)});
+    }
+    return out;
+}
+
+// режимы панели «частота:id режима composer»; у Pixel 5 id 0 — 60 Гц, id 1 — 90 Гц
+inline QList<QPair<QString, QString>> displayModes() { return pairs("NAOMI_DEV_MODES", "60:0 90:1"); }
+// пол частоты ядер в режиме стола, «policyN:кГц» (ступени scaling_available_frequencies); "" — не трогать
+inline QList<QPair<QString, QString>> cpuFloors()
+{
+    return pairs("NAOMI_DEV_CPU_FLOORS", "policy0:1363200 policy6:1478400 policy7:1766400");
+}
+
+} // namespace naomi::device

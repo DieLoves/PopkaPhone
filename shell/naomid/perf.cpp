@@ -1,6 +1,7 @@
 #include "perf.h"
 
 #include "gpu.h"
+#include "device_profile.h"
 
 #include <QDBusConnectionInterface>
 #include <QDir>
@@ -15,10 +16,9 @@ Q_LOGGING_CATEGORY(lcPerf, "naomid.perf")
 
 namespace {
 
-// Пол частоты по группам ядер SM7250 (кГц): малые A55 (policy0), большое A76 (policy6), главное A76 (policy7) —
-// ступени из scaling_available_frequencies, около 3/4 наибольшей. Замер 17 ноября 2026 (docs/DESKTOP.md)
-const struct { const char *policy; const char *floor; } kFloors[] = {
-    {"policy0", "1363200"}, {"policy6", "1478400"}, {"policy7", "1766400"}};
+// Пол частоты по группам ядер (кГц) — из профиля устройства (device_profile.h, NAOMI_DEV_CPU_FLOORS). У Pixel 5 (SM7250):
+// малые A55 (policy0), большое A76 (policy6), главное A76 (policy7) — ступени из scaling_available_frequencies, около
+// 3/4 наибольшей. Замер 17 ноября 2026 (docs/DESKTOP.md). Пусто — пол частот не трогаем
 const char kCpufreq[] = "/sys/devices/system/cpu/cpufreq/";
 // группа планировщика оболочки: schedtune подключает shell-prepare (/dev/stune)
 const char kStune[] = "/dev/stune";
@@ -122,11 +122,12 @@ void Perf::apply()
 
 void Perf::floors(bool on)
 {
-    for (const auto &f : kFloors) {
-        const QString dir = QLatin1String(kCpufreq) + QLatin1String(f.policy);
+    static const auto floors = naomi::device::cpuFloors();
+    for (const auto &[policy, khz] : floors) {
+        const QString dir = QLatin1String(kCpufreq) + policy;
         if (!QDir(dir).exists())
             continue;
-        const QByteArray value = on ? QByteArray(f.floor) : read(dir + "/cpuinfo_min_freq");
+        const QByteArray value = on ? khz.toLatin1() : read(dir + "/cpuinfo_min_freq");
         if (!value.isEmpty())
             write(dir + "/scaling_min_freq", value);
     }
