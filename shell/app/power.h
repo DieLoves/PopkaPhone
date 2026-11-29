@@ -58,6 +58,8 @@ public:
 
     bool displayOn() const { return m_screen == Screen::On; }   // включён для работы (и по пути в AOD)
     bool dozing() const { return m_screen == Screen::Aod || m_toAod; }
+    // панель светится — включён или AOD: процессор нужен (naomid Awake, причина «screen»)
+    bool lit() const { return m_screen != Screen::Off; }
     qreal aodAmount() const { return m_aodAmount; }
     bool aod() const { return m_aod; }
     void setAod(bool on);
@@ -87,6 +89,7 @@ public:
 signals:
     void displayOnChanged();
     void dozingChanged();
+    void litChanged();
     void aodAmountChanged();
     void aodChanged();
     void aodDeepChanged();

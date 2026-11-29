@@ -373,6 +373,8 @@ void Power::setScreen(Screen screen)
         emit displayOnChanged();
     if (dozing() != wasDozing)
         emit dozingChanged();
+    if ((was != Screen::Off) != lit())
+        emit litChanged();
     if (m_aodDeep && (was == Screen::Aod) != (screen == Screen::Aod))
         emit watchMotionChanged();
 }

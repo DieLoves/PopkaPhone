@@ -51,6 +51,7 @@
 #include <QDBusPendingCall>
 #include <QDBusServiceWatcher>
 #include <QFont>
+#include <QHash>
 #include <QGuiApplication>
 #include <QScreen>
 #include <QQmlApplicationEngine>
@@ -226,10 +227,32 @@ int main(int argc, char **argv)
         if (full)
             holdFull();
     });
+    // Телефон не спит, пока нужен (naomid Awake, docs/NAOMID.md): панель светится (включён или AOD) — причина «screen»,
+    // трансляцию смотрят — «stream». На spes порт включает автосон Android с загрузки, а repowerd, что держал wakelock
+    // при включённом экране, оболочка выключает (install-shell.sh). Оболочка упала — naomid отпустит сам; naomid
+    // перезапустился — докладываем заново все причины
+    static QHash<QString, bool> awakeReasons;
+    auto holdAwake = [](const QString &reason, bool on) {
+        awakeReasons[reason] = on;
+        QDBusMessage m = QDBusMessage::createMethodCall(QStringLiteral("org.naomi.Phone"),
+                                                        QStringLiteral("/org/naomi/Phone/Awake"),
+                                                        QStringLiteral("org.naomi.Phone.Awake"), QStringLiteral("Hold"));
+        m << reason << on;
+        QDBusConnection::systemBus().asyncCall(m);
+    };
+    QObject::connect(&phoneBack, &QDBusServiceWatcher::serviceRegistered, &app, [holdAwake] {
+        const QHash<QString, bool> was = awakeReasons;   // holdAwake пишет в awakeReasons — обходим копию
+        for (auto it = was.cbegin(); it != was.cend(); ++it)
+            holdAwake(it.key(), it.value());
+    });
+    QObject::connect(&power, &Power::litChanged, &app, [&power, holdAwake] { holdAwake(QStringLiteral("screen"), power.lit()); });
+    holdAwake(QStringLiteral("screen"), power.lit());
     auto deskState = [&] {
         web.setDesk(streamService.enabled(), streamService.connected());
         const bool watched = streamService.connected() && streamService.desktop();
         apps.setDeskBoost(watched);
+        if (streamService.connected() != awakeReasons.value(QStringLiteral("stream")))
+            holdAwake(QStringLiteral("stream"), streamService.connected());
         if (watched != full) {
             full = watched;
             holdFull();

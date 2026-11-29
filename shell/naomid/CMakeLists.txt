@@ -7,6 +7,7 @@ add_executable(naomid main.cpp
     wifi.cpp wifi.h
     cell.cpp cell.h
     audio.cpp audio.h
+    awake.cpp awake.h
     bluetooth.cpp bluetooth.h
     sensors.cpp sensors.h
     net.cpp net.h

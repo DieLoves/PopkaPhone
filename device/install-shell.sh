@@ -19,6 +19,8 @@ TOUCH_RULE=/etc/udev/rules.d/90-naomi-touch.rules
 PA_DROPIN=/etc/systemd/user/pulseaudio.service.d/90-naomi.conf
 NM_WLAN1=/etc/NetworkManager/conf.d/90-naomi-wlan1.conf
 BT_DROPIN=/etc/systemd/system/bluetooth.service.d/90-naomi.conf
+# автосон порта (spes) — после naomid: тот с запуска держит wakelock «boot», пока оболочки нет (docs/NAOMID.md, Awake)
+SUSPEND_DROPIN=/etc/systemd/system/spes-autosuspend.service.d/90-naomi.conf
 # Пакеты, которых нет в системе, а оболочке-композитору нужны: Qt Wayland Compositor (библиотеки, QML,
 # серверный плагин wayland-egl из qt6-wayland). Берутся .deb из кэша среды сборки (devroot.sh packages):
 # той же версии, что в среде, без отдельного скачивания.
@@ -59,12 +61,6 @@ install)
     PROFILE=$(pick_profile)
     [ -f "$PROFILE" ] || { echo "нет $PROFILE — профили кладёт tools/naomi install" >&2; exit 1; }
     . "$PROFILE"
-    # Автосон порта (spes: spes-autosuspend с загрузки): без repowerd телефон при включённом экране никто не держит
-    # бодрым — уснёт под пальцем. Пока naomid не держит wakelock сам (docs/local/spes-stage-4-plan.md, п. 2), не ставим
-    if [ "${NAOMI_DEV_AUTOSUSPEND:-0}" = 1 ]; then
-        echo "$NAOMI_DEV_NAME: автосон включён портом, а wakelock в naomid ещё не сделан — установка остановлена" >&2
-        exit 1
-    fi
     rw
     # Журнал systemd — в памяти: на корне (3,4 ГБ, только для чтения) он дорос до 216 МБ и забил его
     # до 100% — писал, пока корень был открыт на запись.
@@ -124,6 +120,9 @@ ExecStartPre=-+/usr/bin/install -m 600 /home/phablet/.config/pulse/cookie /run/n
 # профиль устройства (install-shell.sh): зарядник, ядра
 EnvironmentFile=-/usr/local/lib/naomi/device.env
 ExecStart=/usr/local/lib/naomi/naomid
+# wakelock ядра «naomid» (Awake) ядро само не снимает: служба остановилась или упала — снять, иначе телефон не уснёт
+# никогда (при перезапуске служба возьмёт его снова)
+ExecStopPost=-/bin/sh -c 'echo naomid > /sys/power/wake_unlock'
 Restart=on-failure
 RestartSec=1
 NoNewPrivileges=yes
@@ -242,6 +241,13 @@ Nice=10
 WantedBy=multi-user.target
 EOF
 
+    # Автосон порта (spes: spes-autosuspend с загрузки): без repowerd телефон бодрым держит naomid (Awake), и автосон
+    # должен включаться после него — иначе телефон может уснуть посреди загрузки, до оболочки
+    if [ "${NAOMI_DEV_AUTOSUSPEND:-0}" = 1 ]; then
+        mkdir -p "$(dirname "$SUSPEND_DROPIN")"
+        printf '%s\n' '# НаомиФон: автосон — после naomid, он держит телефон бодрым вместо repowerd (docs/NAOMID.md, Awake)' \
+            '[Unit]' 'After=naomid.service' > "$SUSPEND_DROPIN"
+    fi
     systemctl mask repowerd.service >/dev/null
     # «новости дня» Ubuntu: раз в сутки ходит на сервер Canonical за текстом для входа в консоль — показывать его негде
     # (mask, а не disable: таймер включён ссылкой в /usr/lib — после перезагрузки disable с него слетал)
@@ -268,7 +274,7 @@ uninstall)
     fi
     rm -f "$UNITS/naomi-shell.service" "$UNITS/naomi-safe.service" "$UNITS/naomid.service" "$UNITS/naomi-blackbox.service" \
           /etc/systemd/logind.conf.d/90-naomi.conf /etc/systemd/journald.conf.d/90-naomi.conf "$BUS_POLICY" "$TOUCH_RULE" \
-          "$PA_DROPIN" "$NM_WLAN1" "$BT_DROPIN"
+          "$PA_DROPIN" "$NM_WLAN1" "$BT_DROPIN" "$SUSPEND_DROPIN"
     nmcli general reload conf >/dev/null 2>&1 || true
     nmcli device set wlan1 managed yes >/dev/null 2>&1 || true
     udevadm control --reload

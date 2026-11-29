@@ -4,6 +4,7 @@
 // опрашивает: слушает NetworkManager, UPower, oFono, BlueZ, PulseAudio, sensorfwd и пересылает изменения.
 #include "android.h"
 #include "audio.h"
+#include "awake.h"
 #include "battery.h"
 #include "bluetooth.h"
 #include "cable.h"
@@ -45,10 +46,11 @@ int main(int argc, char **argv)
     Perf perf(&gpu);
     System system;
     Android android;
+    Awake awake;
     // сначала объекты, потом имя: клиент, увидевший имя, сразу находит всё
     for (BusObject *o :
          std::initializer_list<BusObject *>{&battery, &charge, &wifi, &cell, &audio, &bluetooth, &sensors, &net, &cable, &gpu,
-                                             &perf, &system, &android})
+                                             &perf, &system, &android, &awake})
         if (!o->publish())
             return 1;
     if (!bus.registerService("org.naomi.Phone")) {
@@ -57,6 +59,6 @@ int main(int argc, char **argv)
     }
     auto *unixSignals = new UnixSignals(&app);
     QObject::connect(unixSignals, &UnixSignals::terminate, &app, &QCoreApplication::quit);
-    qInfo("naomid: работаю — батарея, заряд, Wi-Fi, сотовая сеть, звук, Bluetooth, датчики, сеть, видеочип, стол на полную, система, задачи Android");
+    qInfo("naomid: работаю — батарея, заряд, Wi-Fi, сотовая сеть, звук, Bluetooth, датчики, сеть, видеочип, стол на полную, система, задачи Android, бодрость");
     return app.exec();
 }

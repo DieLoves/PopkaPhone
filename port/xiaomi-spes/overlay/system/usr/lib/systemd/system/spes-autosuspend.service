@@ -1,9 +1,10 @@
 # PopkaPhone on spes: turn on autosuspend, port/xiaomi-spes/overlay/.../spes-autosuspend
-# After repowerd: it holds a wakelock while the display is on, so the phone does not
-# fall asleep in the middle of booting.
+# After repowerd (Lomiri) or naomid (PopkaPhone shell, which masks repowerd): whichever is there
+# holds a wakelock from the start, so the phone does not fall asleep in the middle of booting.
+# A unit that is not installed or masked is simply not waited for.
 [Unit]
 Description=PopkaPhone spes: turn on Android autosuspend
-After=lxc-android-config.service repowerd.service
+After=lxc-android-config.service repowerd.service naomid.service
 Wants=lxc-android-config.service
 
 [Service]
