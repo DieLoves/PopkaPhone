@@ -1,0 +1,35 @@
+--- a/drivers/power/supply/cp_manager/sc8551_charger.c
++++ b/drivers/power/supply/cp_manager/sc8551_charger.c
+@@ -1292,13 +1292,21 @@
+ 		return -ENODEV;
+ 	}
+ 
+-	sc->irq_gpiod = devm_gpiod_get(dev, "intr", GPIOD_IN);
++	/*
++	 * spes: the stock HyperOS device tree (vendor_boot) gives this chip a plain
++	 * "interrupts" property (TLMM GPIO 84), not "intr-gpios". The GPIO is optional:
++	 * without it the probe uses the client's interrupt from the device tree.
++	 */
++	sc->irq_gpiod = devm_gpiod_get_optional(dev, "intr", GPIOD_IN);
+ 	if (IS_ERR(sc->irq_gpiod)) {
+ 		ret = PTR_ERR(sc->irq_gpiod);
+ 		sc_err("devm_gpiod_get(intr) failed: %d\n", ret);
+ 		return ret;
+ 	}
+-	sc_info("intr descriptor acquired\n");
++	if (sc->irq_gpiod)
++		sc_info("intr descriptor acquired\n");
++	else
++		sc_info("no intr gpio, using the dt interrupt\n");
+ 
+ 	sc->cfg.bat_ovp_disable = of_property_read_bool(np,
+ 							"sc,sc8551,bat-ovp-disable");
+@@ -2231,7 +2239,7 @@
+ 		goto err_out;
+ 	}
+ 
+-	irqn = gpiod_to_irq(sc->irq_gpiod);
++	irqn = sc->irq_gpiod ? gpiod_to_irq(sc->irq_gpiod) : client->irq;
+ 	if (irqn <= 0) {
+ 		pr_err("[sc8551_chg]: %s: gpiod_to_irq failed: %d\n", __func__, irqn);
+ 		ret = irqn;
