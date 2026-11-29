@@ -72,24 +72,65 @@
 по кабелю) или из NAOMI_HOST; Wi-Fi молчит — через приставку, у которой телефон на кабеле (SSH на
 NAOMI_PI_HOST или naomi-pi.local, оттуда на 10.77.0.1). NAOMI_VIA=cable|adb|wifi|pi — только этот путь. Ключ хоста один и тот же,
 закреплён в private/ssh/known_hosts.
+Телефон: Pixel 5 (redfin) или Redmi Note 11 (spes) — NAOMI_DEVICE=redfin|spes, иначе «device» в private/device.json,
+иначе по ключу: в private/ssh есть только spes_ed25519 — spes. У spes кабель ведёт spes-usbnet из образа порта
+(naomi-usb не ставится), ключ SSH зашит в образ (/usr/lib/spes/ssh_authorized_keys). adb — из PATH, NAOMI_ADB или
+заводского архива spes в images/factory.
 Разделы описи — device/probe.py (SECTIONS).
 """
 import json
 import os
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
 import tempfile
 import time
 
+# Windows: консоль по умолчанию в cp1251 — русский текст и «→» печатались кракозябрами или падали (UnicodeEncodeError)
+if os.name == "nt":
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="replace")
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPORTS = os.path.join(ROOT, "reports")
 SSH_DIR = os.path.join(ROOT, "private", "ssh")
-SSH_KEY = os.path.join(SSH_DIR, "naomiphone_ed25519")
 SSH_PORT = 40022  # порт Mac, проброшенный через ADB на порт 22 телефона
-CABLE_HOST = "10.77.0.1"  # телефон в сети по кабелю (device/naomi-usb)
+CABLE_HOST = "10.77.0.1"  # телефон в сети по кабелю (device/naomi-usb; у spes — spes-usbnet)
 DEVICE_JSON = os.path.join(ROOT, "private", "device.json")
+
+# Телефоны. key — ключ SSH в private/ssh; alias — под каким именем ключ хоста в known_hosts (у spes он записан под адресом
+# кабеля, у Wi-Fi тот же ключ — проверено 30 ноября 2026); adb — как телефон называет себя в «adb devices -l» (device:…;
+# у spes ro.product.device — имя образа Halium, halium_arm64)
+TARGETS = {
+    "redfin": {"key": "naomiphone_ed25519", "alias": "naomiphone", "adb": ("redfin",)},
+    "spes": {"key": "spes_ed25519", "alias": CABLE_HOST, "adb": ("spes", "halium_arm64")},
+}
+
+
+def pick_device():
+    name = os.environ.get("NAOMI_DEVICE")
+    if not name:
+        try:
+            with open(DEVICE_JSON) as f:
+                name = json.load(f).get("device")
+        except (OSError, json.JSONDecodeError):
+            name = None
+    if not name:
+        has = lambda t: os.path.isfile(os.path.join(SSH_DIR, TARGETS[t]["key"]))
+        name = "spes" if has("spes") and not has("redfin") else "redfin"
+    if name not in TARGETS:
+        print(f"NAOMI_DEVICE={name}: такого телефона нет (есть: {', '.join(TARGETS)})", file=sys.stderr)
+        sys.exit(1)
+    return name
+
+
+DEVICE = pick_device()
+SSH_KEY = os.path.join(SSH_DIR, TARGETS[DEVICE]["key"])
+ADB = (os.environ.get("NAOMI_ADB") or shutil.which("adb")
+       or next((c for c in [os.path.join(ROOT, "images", "factory", "spes_global_images_OS1.0.8.0.TGCMIXM_13.0", "adb.exe")]
+                if os.path.isfile(c)), "adb"))
 
 
 def die(msg):
@@ -116,7 +157,7 @@ def fetch(url, path, sha=None):
 
 
 def adb(*args, capture=True, check=True):
-    p = subprocess.run(["adb", *args], capture_output=capture, text=True)
+    p = subprocess.run([ADB, *args], capture_output=capture, text=True)
     if check and p.returncode != 0:
         die(f"adb {' '.join(args)}: {(p.stderr or p.stdout).strip()}")
     return p.stdout if capture else p.returncode
@@ -124,7 +165,8 @@ def adb(*args, capture=True, check=True):
 
 def adb_device():
     """Серийный номер единственного телефона в ADB или None. Другие устройства Android (планшет — docs/TABLET.md)
-    — мимо: телефон называет себя device:redfin (getprop ro.product.device и под Ubuntu Touch)."""
+    — мимо: телефон называет себя device:redfin или у spes device:halium_arm64 (getprop ro.product.device и под
+    Ubuntu Touch; TARGETS)."""
     out = adb("devices", "-l", check=False) or ""
     devs = []
     for l in out.splitlines()[1:]:
@@ -132,7 +174,7 @@ def adb_device():
         if len(f) < 2 or f[1] != "device":
             continue
         name = next((x.split(":", 1)[1] for x in f[2:] if x.startswith("device:")), None)
-        if name in (None, "redfin"):
+        if name is None or name in TARGETS[DEVICE]["adb"]:
             devs.append(f[0])
     if len(devs) > 1:
         die(f"в ADB несколько устройств: {devs}")
@@ -218,7 +260,7 @@ def ssh_argv(*remote, tty=False):
             # оборванную связь (кабель переподключился) замечать за ~6 с, а не висеть
             "-o", "ServerAliveInterval=2", "-o", "ServerAliveCountMax=3",
             "-o", f"UserKnownHostsFile={os.path.join(SSH_DIR, 'known_hosts')}",
-            "-o", "HostKeyAlias=naomiphone",
+            "-o", f"HostKeyAlias={TARGETS[DEVICE]['alias']}",
             "-o", "StrictHostKeyChecking=" + ("accept-new" if first else "yes"),
             *(["-t"] if tty else []), f"phablet@{host}", *remote]
 
@@ -540,8 +582,16 @@ def cmd_setup():
 
 def cmd_usb(args):
     """Кабель разработчика (device/naomi-usb): поставить, убрать или показать состояние."""
+    if DEVICE == "spes" and args[:1] in (["install"], ["uninstall"]):
+        # UDC один: naomi-usb и spes-usbnet перетягивали бы кабель (docs/local/spes-stage-4-plan.md, п. 1)
+        die("у spes кабель (сеть и ADB) ведёт spes-usbnet из образа порта — naomi-usb не ставится")
     if not ssh_ok():
         die("нужен SSH (tools/naomi access)")
+    if DEVICE == "spes":
+        print(f"связь: {route()[0]}", flush=True)
+        ssh_run("/usr/local/sbin/spes-usbnet status; echo \"spes-usbnet: $(systemctl is-active spes-usbnet)"
+                "  adbd: $(systemctl is-active adbd)\"", check=False)
+        return
     global _route
     if args[:1] in (["install"], ["uninstall"]):
         ssh_run(f"mkdir -p {PHONE}/bin")
@@ -1166,7 +1216,7 @@ def cmd_web_filters():
 
 def cmd_shell(args):
     need_device()
-    sys.exit(subprocess.call(["adb", "shell", *args]))
+    sys.exit(subprocess.call([ADB, "shell", *args]))
 
 
 def cmd_ssh(args):
@@ -1174,6 +1224,13 @@ def cmd_ssh(args):
 
 
 def cmd_access():
+    if DEVICE == "spes":   # ключ ПК — в образе порта: SSH с первой загрузки, только по ключу
+        if ssh_ok():
+            print("SSH по ключу работает: tools/naomi ssh")
+        else:
+            die(f"SSH не отвечает: ключ {SSH_KEY} зашит в образ (/usr/lib/spes/ssh_authorized_keys) — телефон спит "
+                "или не на кабеле/Wi-Fi")
+        return
     need_device()
     if not os.path.isfile(SSH_KEY):   # свой ключ для телефона и приставки: лежит в private/ssh, в git не идёт
         os.makedirs(SSH_DIR, mode=0o700, exist_ok=True)
