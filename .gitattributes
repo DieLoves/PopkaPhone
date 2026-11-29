@@ -1,0 +1,2 @@
+# Файлы порта уходят в образ Linux и запускаются из WSL: всегда LF, даже при core.autocrlf=true
+port/** text eol=lf
