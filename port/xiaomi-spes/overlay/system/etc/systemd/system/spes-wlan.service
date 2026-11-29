@@ -1,0 +1,15 @@
+# PopkaPhone on spes: start the WLAN driver, port/xiaomi-spes/overlay/.../spes-wlan
+[Unit]
+Description=PopkaPhone spes: start the WLAN driver (wlan0)
+After=lxc-android-config.service
+Wants=lxc-android-config.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/spes-wlan start
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

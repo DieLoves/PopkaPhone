@@ -1,0 +1,47 @@
+#!/bin/sh
+# PopkaPhone on spes: start the built-in WLAN driver (qca_cld3, WCN3950 firmware inside the modem image).
+# The modem itself is booted and held by the Android container (vendor pm-service keeps
+# /dev/subsys_modem open), and icnss reports "WLAN FW is ready" ~20 s after the kernel starts.
+# What nothing does under Ubuntu Touch is the last step Android's Wi-Fi HAL does when Wi-Fi is
+# switched on: write ON to /dev/wlan. Then wlan0 appears and NetworkManager takes it over
+# (checked by hand on 29.11.2026). Same job as device-hacks in the Mi A3 port.
+#
+#   spes-wlan start    (service) wait for the firmware, then write ON until wlan0 exists
+set -eu
+
+log() { echo "spes-wlan: $*" >&2; }
+
+fw_ready() { dmesg | grep -q "icnss: WLAN FW is ready"; }
+
+case "${1:-}" in
+start)
+    if [ -e /sys/class/net/wlan0 ]; then
+        log "wlan0 already there"
+        exit 0
+    fi
+    i=0
+    until fw_ready; do
+        i=$((i + 1))
+        if [ "$i" -ge 120 ]; then
+            log "no 'WLAN FW is ready' after 120 s"
+            exit 1
+        fi
+        sleep 1
+    done
+    i=0
+    until [ -e /sys/class/net/wlan0 ]; do
+        i=$((i + 1))
+        if [ "$i" -gt 10 ]; then
+            log "wlan0 did not appear"
+            exit 1
+        fi
+        printf 'ON\n' > /dev/wlan || log "write to /dev/wlan failed"
+        sleep 1
+    done
+    log "wlan0 up after $i write(s)"
+    ;;
+*)
+    echo "usage: $0 start" >&2
+    exit 2
+    ;;
+esac

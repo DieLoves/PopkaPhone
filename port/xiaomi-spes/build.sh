@@ -74,14 +74,15 @@ build_device_tarball() {
     rm -rf "$PORT"
     rsync -a --exclude build.sh --exclude tools --exclude kernel-patches "$HERE/" "$PORT/"
     local S="$PORT/overlay/system"
-    chmod 755 "$S/usr/local/sbin/spes-usbnet"
     find "$S" -type d -exec chmod 755 {} +
     find "$S" -type f ! -path "*/sbin/*" -exec chmod 644 {} +
+    chmod 755 "$S/usr/local/sbin/spes-usbnet" "$S/usr/local/sbin/spes-wlan"
     chmod 750 "$S/etc/sudoers.d"
     chmod 440 "$S/etc/sudoers.d/90-spes-phablet"
     local W="$S/etc/systemd/system/multi-user.target.wants"
     mkdir -p "$W"
     ln -sf ../spes-usbnet.service "$W/spes-usbnet.service"
+    ln -sf ../spes-wlan.service "$W/spes-wlan.service"
     ln -sf /usr/lib/systemd/system/ssh.service "$W/ssh.service"
     ln -sf /dev/null "$S/etc/systemd/system/usb-moded.service"   # spes-usbnet owns the gadget
     # would disable ssh.service if the Android property persist.service.ssh is "false"
