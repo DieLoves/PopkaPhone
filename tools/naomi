@@ -62,6 +62,8 @@
   tools/naomi apt [АРГУМЕНТЫ]    apt на телефоне (docs/APPS.md): списки — на /userdata, «sudo apt install» —
                                  в /home (naomi-apt); ставит его в систему и делает apt update; с аргументами —
                                  apt на телефоне (tools/naomi apt install -y libreoffice-writer)
+  tools/naomi devtools [install [node|dart|code]…|status]  VS Code, Node.js (LTS), Dart — официальные сборки
+                                 arm64 с проверкой SHA-256 → ~/naomi/opt, запуск из ~/.local/bin (docs/APPS.md)
   tools/naomi dict               словари клавиатуры (docs/KEYBOARD.md): частоты слов (нет в downloads/dict —
                                  скачивает с GitHub, ≈ 30 МБ, сверяет SHA-256) → дерево слов → телефон
                                  (~/.local/share/naomi/dict)
@@ -719,6 +721,15 @@ fi""")
         ssh_run("sudo -n apt update 2>&1 | tail -3", check=False)
 
 
+def cmd_devtools(args):
+    """VS Code, Node.js, Dart — официальные сборки arm64 в ~/naomi/opt (device/devtools.sh; docs/APPS.md)."""
+    if not ssh_ok():
+        die("нужен SSH (tools/naomi access)")
+    ssh_run(f"mkdir -p {PHONE}/bin")
+    push(os.path.join(ROOT, "device", "devtools.sh"), f"{PHONE}/bin/devtools.sh")
+    ssh_run(f"sh {PHONE}/bin/devtools.sh " + (" ".join(shlex.quote(a) for a in args) or "status"), check=False)
+
+
 def cmd_claude(args):
     """Claude Desktop для Linux на столе (device/claude.sh): поставить или обновить, или показать, что стоит."""
     if not ssh_ok():
@@ -1370,6 +1381,8 @@ def main():
         cmd_claude(args)
     elif cmd == "apt":
         cmd_apt(args)
+    elif cmd == "devtools":
+        cmd_devtools(args)
     elif cmd == "fonts":
         cmd_fonts()
     elif cmd == "desktop-wallpaper":
