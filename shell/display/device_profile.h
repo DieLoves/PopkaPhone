@@ -79,6 +79,9 @@ inline QSize encoderMax()
     const int w = wh.value(0).toInt(&okW), h = wh.value(1).toInt(&okH);
     return okW && okH && w >= 1024 && h >= 720 ? QSize(w, h) : QSize(2560, 1600);
 }
+// HEVC по просьбе зрителя (Want codec): «0» — только H.264, кто бы что ни просил (Hello скажет зрителю, что идёт).
+// У spes HEVC 1080p60 сжимается за ~35 мс против ~16 у H.264 (Venus SM6225; 30.11.2026) — на ~19 мс дольше каждый кадр
+inline bool encoderHevc() { return value("NAOMI_DEV_HEVC", "1") != QLatin1String("0"); }
 
 // пол частоты ядер в режиме стола, «policyN:кГц» (ступени scaling_available_frequencies); "" — не трогать
 inline QList<QPair<QString, QString>> cpuFloors()

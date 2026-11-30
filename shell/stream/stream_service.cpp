@@ -1793,7 +1793,8 @@ void StreamService::Worker::applyWants()
     // частота стола — главного; он ещё не сказал своей (Want — следом за Join) — прежняя: кодер дважды не перезапускать
     const Viewer *m = mainViewer();
     const int fps = m && m->wanted ? m->deskFps : m_deskFps;
-    want(hevc, fps, std::max(enc, fps));
+    // HEVC — если телефону он не дороже H.264 (профиль, NAOMI_DEV_HEVC): у spes — H.264 и тому, кто просит HEVC
+    want(hevc && naomi::device::encoderHevc(), fps, std::max(enc, fps));
 }
 
 // Что идёт: рабочий стол, если его просит хоть один зритель; иначе экран телефона
