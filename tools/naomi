@@ -11,6 +11,8 @@
                                  → reports/gamesoak-имя-*.csv и .json
   tools/naomi build              отправить shell/ на телефон (~/naomi/src) и собрать в среде сборки
                                  (device/devroot.sh) → ~/naomi/build
+  tools/naomi mirror-disc [iso]  образ диска с NaomiPhone Mirror (mirror/make-disc.py) → ~/naomi/mirror: его
+                                 отдаёт CD-привод кабеля в режиме «диск с Mirror» (spes)
   tools/naomi install [uninstall]  поставить службы оболочки в систему: автозапуск, безопасный
                                  режим, кнопка питания (device/install-shell.sh)
   tools/naomi setup              всё после прошивки и доступа одной командой (docs/INSTALL.md): кабель, среда
@@ -511,6 +513,23 @@ def cmd_build():
     ssh_run(f"sudo -n sh {DEVROOT} user 'cmake -S {PHONE}/src/shell -B {PHONE}/build -G Ninja "
             f"-DCMAKE_BUILD_TYPE=RelWithDebInfo -Wno-dev >/dev/null && ninja -C {PHONE}/build'")
     print(f"собрано за {time.time() - t:.0f} с: {PHONE}/build")
+
+
+def cmd_mirror_disc(args):
+    """Образ диска с NaomiPhone Mirror (mirror/make-disc.py) — на телефон, в ~/naomi/mirror: его отдаёт CD-привод
+    кабеля в режиме «диск с Mirror» (спека C10, spes-usbnet)."""
+    if not ssh_ok():
+        die("нужен SSH (tools/naomi access)")
+    iso = args[0] if args else os.path.join(ROOT, "mirror", "dist", "NaomiPhone-Mirror.iso")
+    if not os.path.isfile(iso):
+        die(f"нет {iso}: сначала node mirror/build-win.js и python mirror/make-disc.py")
+    dest = f"{PHONE}/mirror/NaomiPhone-Mirror.iso"
+    ssh_run(f"mkdir -p {PHONE}/mirror")
+    with open(iso, "rb") as f:
+        p = subprocess.run(ssh_argv(f"cat > {dest}.part && mv {dest}.part {dest}"), stdin=f, capture_output=True)
+    if p.returncode != 0:
+        die(f"не скопировать: {p.stderr.decode().strip()}")
+    print(f"{dest} — {os.path.getsize(iso) / 1048576:.0f} МБ (вставлен диск — увидит после «вынуть» и «вставить»)")
 
 
 def cmd_install(args):
@@ -1266,6 +1285,8 @@ def main():
         cmd_gamesoak(args)
     elif cmd == "build":
         cmd_build()
+    elif cmd == "mirror-disc":
+        cmd_mirror_disc(args)
     elif cmd == "install":
         cmd_install(args)
     elif cmd == "run":

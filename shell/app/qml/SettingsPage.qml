@@ -168,6 +168,17 @@ Item {
                     lit: naomiStream.enabled && live.length > 0
                     onOpened: root.section = "screens"
                 }
+                // диск с NaomiPhone Mirror на кабеле (usb_disc.h, спека C10): касание — вставить или вынуть
+                NavRow {
+                    visible: naomiUsbDisc.available
+                    key: "диск mirror"
+                    value: naomiUsbDisc.disc === "on" ? "вставлен · коснитесь — вынуть"
+                         : naomiUsbDisc.wanted ? "вставляю…"
+                         : naomiUsbDisc.disc === "noiso" ? "образа на телефоне нет"
+                         : naomiUsbDisc.cable ? "вынут · коснитесь — вставить" : "кабель не в компьютере"
+                    lit: naomiUsbDisc.disc === "on"
+                    onOpened: if (naomiUsbDisc.cable) naomiUsbDisc.set(naomiUsbDisc.disc !== "on")
+                }
                 // компьютеры, пущенные «всегда», и с запертым окном (окно Mirror, сопряжение — mirror_pairing.h; спека
                 // C9): «забыть» — доступ убран
                 Repeater {

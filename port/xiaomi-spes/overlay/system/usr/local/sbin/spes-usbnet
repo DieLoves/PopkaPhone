@@ -16,6 +16,13 @@
 # adbd wrote its descriptors (ep1 appears), and the kernel disables the whole gadget when adbd
 # closes, so the loop keeps it in step: adbd ready - network + ADB, otherwise network only.
 #
+# The NaomiPhone Mirror disc (spec C10): on request the gadget also gets a read-only CD drive
+# (mass_storage, cdrom=1) with the Mirror ISO, so Windows offers "Run NaomiPhone Mirror" in its
+# AutoPlay window - like choosing "File transfer" for USB on Android. The shell (no root) writes
+# 1 or 0 to $RUN/disc; this loop rebinds the gadget (the cable network blinks for a few seconds)
+# and reports in $RUN/state (disc=on|off|noiso, cable=<UDC state>). Unplugging the cable resets
+# the request to 0. The drive is in the gadget only while the disc is on.
+#
 #   spes-usbnet run      (service) build and bind the gadget, keep it bound and in step with adbd, DHCP
 #   spes-usbnet ffs      (adbd-prepare) mount FunctionFS for adbd at /dev/usb-ffs/adb
 #   spes-usbnet status
@@ -26,6 +33,9 @@ G=$CFG/usb_gadget/spes
 C=$G/configs/c.1
 FFS=/dev/usb-ffs/adb
 ADDR=10.77.0.1/24
+RUN=/run/spes-usb
+ISO=/home/phablet/naomi/mirror/NaomiPhone-Mirror.iso
+DISC=$G/functions/mass_storage.mirror
 
 log() { echo "spes-usbnet: $*" >&2; }
 serial() { tr ' ' '\n' < /proc/cmdline | sed -n 's/^androidboot.serialno=//p'; }
@@ -54,6 +64,23 @@ build() {
     echo MSFT100 > $G/os_desc/qw_sign
     [ -L $G/os_desc/c.1 ] || ln -s $C $G/os_desc/
     take_ffs || log "no ffs.adb: network only"
+    rm -f $C/mass_storage.mirror
+    mkdir -p $DISC
+    echo 1 > $DISC/lun.0/removable
+    echo 1 > $DISC/lun.0/cdrom
+    echo 1 > $DISC/lun.0/ro
+    echo "" > $DISC/lun.0/file 2>/dev/null || true
+    mkdir -p $RUN
+    chown root:phablet $RUN
+    chmod 0775 $RUN
+    [ -f $RUN/disc ] || echo 0 > $RUN/disc
+    chown phablet:phablet $RUN/disc
+}
+
+# the disc wanted by the shell, if there is an ISO to show
+disc_want() {
+    [ "$(cat $RUN/disc 2>/dev/null)" = 1 ] || { echo off; return; }
+    [ -r $ISO ] && echo on || echo noiso
 }
 
 # the FunctionFS instance "adb" from Android's g1, where nothing uses it
@@ -79,18 +106,28 @@ bind() {
     if [ -e $FFS/ep1 ]; then want=adb; fi
     have=net
     if [ -L $C/ffs.adb ]; then have=adb; fi
+    dwant=off; [ "$(disc_want)" = on ] && dwant=on
+    dhave=off; [ -L $C/mass_storage.mirror ] && dhave=on
     cur=$(cat $G/UDC)
-    if [ "$cur" = "$u" ] && [ $have = $want ]; then return 0; fi
+    if [ "$cur" = "$u" ] && [ $have = $want ] && [ $dhave = $dwant ]; then return 0; fi
     for other in $CFG/usb_gadget/*/UDC; do
         [ "$other" = $G/UDC ] && continue
         # configfs reports size 4096 for every attribute: test the contents, not -s
         if [ -n "$(cat "$other" 2>/dev/null)" ]; then echo "" > "$other" || true; log "unbound ${other%/UDC}"; fi
     done
     if [ -n "$cur" ]; then echo "" > $G/UDC || true; fi
+    # the drive goes last: NCM and ADB keep their interface numbers
+    rm -f $C/mass_storage.mirror
     if [ $want = adb ]; then
         [ -L $C/ffs.adb ] || ln -s $G/functions/ffs.adb $C/
     else
         rm -f $C/ffs.adb
+    fi
+    if [ $dwant = on ]; then
+        echo $ISO > $DISC/lun.0/file
+        ln -s $DISC $C/
+    else
+        echo "" > $DISC/lun.0/file 2>/dev/null || true
     fi
     if ! echo "$u" > $G/UDC 2>/dev/null; then
         [ $want = adb ] || return 1
@@ -99,7 +136,31 @@ bind() {
         want=net
         echo "$u" > $G/UDC || return 1
     fi
-    log "bound to $u: $([ $want = adb ] && echo "network + ADB" || echo "network")"
+    log "bound to $u: $([ $want = adb ] && echo "network + ADB" || echo "network")$([ $dwant = on ] && echo " + Mirror disc" || true)"
+    OUT=-8   # after our own rebind the bus is "not attached" until the host enumerates again
+}
+
+# The cable is out - the disc request is reset (as the USB mode on Android); the state for the shell.
+# "Out" is "not attached" for 3 s in a row, and not in the first 8 s after a rebind of ours (then the
+# state is "not attached" too: that reset the disc right after it was turned on, 30.11.2026).
+LASTSTATE=
+OUT=0
+report() {
+    u=$(udc)
+    st=$(cat /sys/class/udc/"$u"/state 2>/dev/null || echo "not attached")
+    if [ "$st" = "not attached" ]; then OUT=$((OUT + 1)); elif [ $OUT -gt 0 ]; then OUT=0; fi
+    if [ $OUT -lt 0 ] && [ "$st" = configured ]; then OUT=0; fi
+    if [ $OUT -ge 3 ] && [ "$(cat $RUN/disc 2>/dev/null)" = 1 ]; then
+        echo 0 > $RUN/disc
+        log "cable out: Mirror disc off"
+    fi
+    d=$(disc_want)
+    if [ $d = on ] && [ ! -L $C/mass_storage.mirror ]; then d=off; fi
+    now="disc=$d
+cable=$st"
+    [ "$now" = "$LASTSTATE" ] && return 0
+    LASTSTATE=$now
+    printf '%s\n' "$now" > $RUN/state.new && mv $RUN/state.new $RUN/state
 }
 
 address() {
@@ -126,9 +187,9 @@ watch_adbd() {
     case "$names" in *UsbFfs-monitor*) ;; *) STUCK=0; return 0 ;; esac
     case "$names" in *UsbFfs-worker*) STUCK=0; return 0 ;; esac
     STUCK=$((STUCK + 1))
-    [ $STUCK -ge 5 ] || return 0
+    [ $STUCK -ge 10 ] || return 0   # 10 s: the loop runs every second
     log "adbd is stuck (USB monitor without a worker): restarting it"
-    STUCK=-30   # if the restart did not help, the next one is a minute later
+    STUCK=-60   # if the restart did not help, the next one is a minute later
     systemctl restart adbd.service &
 }
 
@@ -152,10 +213,12 @@ run() {
         --bind-dynamic --dhcp-range=10.77.0.100,10.77.0.254,255.255.255.0,1h --dhcp-option=3 \
         --dhcp-option=6 --dhcp-authoritative --leasefile-ro --pid-file= --log-facility=- &
     DNSMASQ=$!   # not $! in the loop: watch_adbd starts its own background jobs
-    while sleep 2; do
+    report || true
+    while sleep 1; do
         bind || true
         address || true
         watch_adbd || true
+        report || true
         kill -0 $DNSMASQ 2>/dev/null || { log "dnsmasq exited"; exit 1; }
     done
 }
@@ -164,7 +227,8 @@ case "${1:-}" in
 run) run ;;
 ffs) ffs ;;
 status)
-    echo "UDC: $(cat $G/UDC 2>/dev/null)  ADB: $([ -L $C/ffs.adb ] && echo on || echo off)"
+    echo "UDC: $(cat $G/UDC 2>/dev/null)  ADB: $([ -L $C/ffs.adb ] && echo on || echo off)  disc: $([ -L $C/mass_storage.mirror ] && echo on || echo off)"
+    cat $RUN/state 2>/dev/null || true
     ip -4 addr show dev "$(cat $G/functions/ncm.usb0/ifname 2>/dev/null || echo usb0)" 2>/dev/null ;;
 *) echo "usage: $0 run|ffs|status" >&2; exit 2 ;;
 esac

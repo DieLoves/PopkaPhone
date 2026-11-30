@@ -640,6 +640,11 @@ Item {
         anchors.fill: parent
         locked: root.locked
     }
+    // кабель вставили в компьютер — режим USB: диск с NaomiPhone Mirror или только сеть (usb_disc.h, спека C10)
+    UsbDiscSheet {
+        anchors.fill: parent
+        locked: root.locked
+    }
 
     // кнопки громкости (ловит naomiPower до программ) → служба звука; громкость поверх всего
     Connections {

@@ -47,6 +47,7 @@
 #include "shell_compositor.h"
 #include "web_link.h"
 #include "mirror_pairing.h"
+#include "usb_disc.h"
 
 #include <QDBusConnection>
 #include <QDBusMessage>
@@ -110,6 +111,7 @@ int main(int argc, char **argv)
     PreviewService preview;        // «Просмотр» стола: фото и видео (docs/DESKTOP.md, «Просмотр»)
     WebLink web;                   // связь стола с «Браузером» (docs/WEB.md)
     MirrorPairing pairing;         // сопряжение окна Mirror: «пустить компьютер?» (mirror_pairing.h)
+    UsbDisc usbDisc;               // диск с NaomiPhone Mirror на кабеле (usb_disc.h, спека C10)
     QObject::connect(&streamService, &StreamService::mirrorLease, &pairing, &MirrorPairing::lease);
     // блокировка окна Mirror (спека C9): ключ запертого — только к разблокировке; пока заперто — путь ADB не пускать
     QObject::connect(&streamService, &StreamService::mirrorLock, &pairing, &MirrorPairing::lockKey);
@@ -165,6 +167,7 @@ int main(int argc, char **argv)
     ctx->setContextProperty("naomiPreview", &preview);
     ctx->setContextProperty("naomiWeb", &web);
     ctx->setContextProperty("naomiPairing", &pairing);
+    ctx->setContextProperty("naomiUsbDisc", &usbDisc);
     ctx->setContextProperty("naomiTerm", &term);
     ctx->setContextProperty("naomiForce", &force);
     ctx->setContextProperty("naomiDensity", density);
