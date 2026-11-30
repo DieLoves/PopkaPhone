@@ -226,7 +226,8 @@ void Charge::tick()
     const bool plugged = readSys(USB_PRESENT) == "1";
     const double tempC = sysNum(b + "temp") / 10.0;
     const int ocvMv = int(sysNum(b + "voltage_ocv") / 1000);
-    const int avgMa = int(sysNum(b + "current_avg") / 1000);   // + заряд, − разряд
+    // + заряд, − разряд. У spes (nopmi_chg) current_avg нет — по мгновенному current_now (тот же знак)
+    const int avgMa = int(sysNum(b + (QFile::exists(b + "current_avg") ? "current_avg" : "current_now")) / 1000);
 
     // новая батарея — другой серийный номер, увиденный три прохода подряд (память батареи читается и с мусором):
     // первый заряд до 100 %, чтобы датчик выучил ёмкость

@@ -53,6 +53,13 @@ inline QList<QPair<QString, QString>> pairs(const char *name, const char *pixelD
 
 // режимы панели «частота:id режима composer»; у Pixel 5 id 0 — 60 Гц, id 1 — 90 Гц
 inline QList<QPair<QString, QString>> displayModes() { return pairs("NAOMI_DEV_MODES", "60:0 90:1"); }
+// уровень kgsl «быстро» (Gpu.HoldFast): 0 — наибольшая частота; у Pixel 5 (SM7250) 1 — 500 из 625 МГц
+inline int gpuFastLevel()
+{
+    bool ok = false;
+    const int v = value("NAOMI_DEV_GPU_FAST", "1").toInt(&ok);
+    return ok && v >= 0 ? v : 1;
+}
 // пол частоты ядер в режиме стола, «policyN:кГц» (ступени scaling_available_frequencies); "" — не трогать
 inline QList<QPair<QString, QString>> cpuFloors()
 {
