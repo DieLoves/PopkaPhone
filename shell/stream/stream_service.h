@@ -91,6 +91,8 @@ public:
     // Рядом могут понадобиться декодеры видео: у Android есть окна, и он не спит. Видеокодек один —
     // кодер трансляции оставляет им место (скорость работы ниже наибольшей; docs/STREAM.md, «Кодек на всех»)
     void setDecodersNear(bool near);
+    // заперто хоть одно окно Mirror (спека C9, mirror_pairing.h): новые пути не через sshd (ADB) не пускать
+    void setMirrorLocked(bool locked);
     bool connected() const { return m_connected; }
     QString viewer() const { return m_viewer; }
     QStringList viewers() const { return m_viewers; }
@@ -156,6 +158,7 @@ signals:
     void padTouchChanged();
     void padAction(int action);   // смахивание трекпада зрителя: 1 — меню N (сообщение PadAction)
     void mirrorLease(bool renew, const QString &fingerprint);   // окно Mirror: временный доступ (Lease, сопряжение)
+    void mirrorLock(const QString &fingerprint);                // окно Mirror заперли (Lock, спека C9)
     void screenChanged();
     void monitorChanged();
     void layoutChanged();

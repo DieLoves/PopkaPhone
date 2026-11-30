@@ -331,7 +331,10 @@ Item {
     // Под ней — весь «мир» оболочки (world: обои, главный, программа, клавиатура); разблокировка его проявляет
     // (lockScreen.reveal). Шторка тянется и на блокировке; то, что из шторки открывает программу, сначала снимает
     // блокировку (whenUnlocked: с PIN — после кода)
-    LockConfig { id: lockConf }
+    LockConfig {
+        id: lockConf
+        Component.onCompleted: naomiPairing.lock = lockConf   // им же отпирают окно Mirror (спека C9)
+    }
     property bool locked: true
     property var afterUnlock: null
     function lock() {

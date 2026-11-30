@@ -1,5 +1,7 @@
 #include "mirror_pairing.h"
 
+#include <algorithm>
+
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
@@ -8,6 +10,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLoggingCategory>
+#include <QMetaObject>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QTcpServer>
@@ -23,6 +26,8 @@ constexpr qint64 kMaxLine = 16 * 1024;
 // только проброс к трансляции: restrict — без pty, пробросов и прочего, но команды он не запрещает (проверено: `ssh
 // … id` по такому ключу выполнялся) — command="/bin/false" вместо любой команды; -W окна (проброс) идёт мимо команды
 const QByteArray kOptions = R"(restrict,port-forwarding,permitopen="127.0.0.1:8478",command="/bin/false")";
+// окно заперто (спека C9): только к разблокировке — этот же порт сопряжения
+const QByteArray kOptionsLocked = R"(restrict,port-forwarding,permitopen="127.0.0.1:8479",command="/bin/false")";
 const QString kMark = QStringLiteral("naomi-mirror:");
 
 QString keysPath() { return QDir::homePath() + QStringLiteral("/.ssh/authorized_keys"); }
@@ -96,16 +101,29 @@ QVariantMap MirrorPairing::request() const
 {
     if (!m_pending)
         return {};
-    return {{QStringLiteral("name"), m_asking.name}, {QStringLiteral("code"), m_code}};
+    return {{QStringLiteral("kind"), m_askUnlock ? QStringLiteral("unlock") : QStringLiteral("pair")},
+            {QStringLiteral("name"), m_asking.name}, {QStringLiteral("code"), m_code}};
 }
 
 QVariantList MirrorPairing::computers() const
 {
     QVariantList list;
     for (const Entry &e : m_entries)
-        if (e.always)
-            list.append(QVariantMap{{QStringLiteral("name"), e.name}, {QStringLiteral("fingerprint"), e.fingerprint}});
+        if (e.always || e.locked)
+            list.append(QVariantMap{{QStringLiteral("name"), e.name}, {QStringLiteral("fingerprint"), e.fingerprint},
+                                    {QStringLiteral("always"), e.always}, {QStringLiteral("locked"), e.locked}});
     return list;
+}
+
+bool MirrorPairing::anyLocked() const
+{
+    return std::any_of(m_entries.begin(), m_entries.end(), [](const Entry &e) { return e.locked; });
+}
+
+void MirrorPairing::changedLocks()
+{
+    emit computersChanged();
+    emit lockedChanged(anyLocked());
 }
 
 QString MirrorPairing::fingerprintOf(const QByteArray &blob)
@@ -153,7 +171,20 @@ void MirrorPairing::onLine(QTcpSocket *socket)
     const QJsonObject m = QJsonDocument::fromJson(socket->readLine(kMaxLine)).object();
     const QByteArray key = m.value(QStringLiteral("key")).toString().toLatin1();
     const QByteArray blob = ed25519Blob(key);
-    if (m.value(QStringLiteral("pair")).toInt() != 1 || blob.isEmpty()) {
+    if (blob.isEmpty()) {
+        socket->abort();
+        return;
+    }
+    if (m.value(QStringLiteral("unlock")).toInt() == 1) {
+        onUnlock(socket, m, key, blob);
+        return;
+    }
+    if (m.contains(QStringLiteral("lease"))) {   // запертое окно продлевает «только сейчас» (или его закрыли)
+        lease(m.value(QStringLiteral("lease")).toInt() == 1, fingerprintOf(blob));
+        socket->disconnectFromHost();
+        return;
+    }
+    if (m.value(QStringLiteral("pair")).toInt() != 1) {
         socket->abort();
         return;
     }
@@ -166,7 +197,8 @@ void MirrorPairing::onLine(QTcpSocket *socket)
         return;
     }
     m_asking = Entry{fingerprintOf(blob), key.split(' ').mid(0, 2).join(' '),
-                     cleanName(m.value(QStringLiteral("name")).toString()), false, 0};
+                     cleanName(m.value(QStringLiteral("name")).toString()), false, 0, false};
+    m_askUnlock = false;
     const QByteArray hash = QCryptographicHash::hash(blob + ed25519Blob(m_hostKey), QCryptographicHash::Sha256);
     const quint32 v = (quint32(quint8(hash[0])) << 24 | quint32(quint8(hash[1])) << 16 | quint32(quint8(hash[2])) << 8
                        | quint32(quint8(hash[3]))) % 1000000;
@@ -179,11 +211,67 @@ void MirrorPairing::onLine(QTcpSocket *socket)
     emit requestChanged();
 }
 
+// Отпереть окно (спека C9): PIN телефона — сразу ответ; «спросить на телефоне» — лист, ответ — когда решат
+void MirrorPairing::onUnlock(QTcpSocket *socket, const QJsonObject &m, const QByteArray &key, const QByteArray &blob)
+{
+    const QString fingerprint = fingerprintOf(blob);
+    auto reply = [socket](const QString &result, int left = 0) {
+        QJsonObject o{{QStringLiteral("unlock"), result}};
+        if (left > 0)
+            o.insert(QStringLiteral("left"), left);
+        socket->write(QJsonDocument(o).toJson(QJsonDocument::Compact) + '\n');
+        socket->disconnectFromHost();
+    };
+    const auto it = std::find_if(m_entries.cbegin(), m_entries.cend(),
+                                 [&](const Entry &e) { return e.fingerprint == fingerprint; });
+    if (m.value(QStringLiteral("ask")).toInt() == 1) {
+        if (m_pending) {
+            reply(QStringLiteral("busy"));
+            return;
+        }
+        m_asking = it != m_entries.cend() ? *it
+                                          : Entry{fingerprint, key.split(' ').mid(0, 2).join(' '),
+                                                  cleanName(m.value(QStringLiteral("name")).toString()), false, 0, false};
+        m_askUnlock = true;
+        m_code.clear();
+        m_pending = socket;
+        m_timeout.start();
+        qCInfo(lcPair, "компьютер «%s» просит разблокировать окно", qPrintable(m_asking.name));
+        emit requestChanged();
+        return;
+    }
+    if (!m_lock || !m_lock->property("hasPin").toBool()) {
+        reply(QStringLiteral("nopin"));
+        return;
+    }
+    m_lock->setProperty("nowMs", double(QDateTime::currentMSecsSinceEpoch()));
+    int left = m_lock->property("waitLeft").toInt();
+    if (left > 0) {
+        reply(QStringLiteral("wait"), left);
+        return;
+    }
+    QVariant ok;
+    QMetaObject::invokeMethod(m_lock, "check", Q_RETURN_ARG(QVariant, ok),
+                              Q_ARG(QVariant, m.value(QStringLiteral("pin")).toString().left(16)));
+    if (ok.toBool()) {
+        qCInfo(lcPair, "окно %s отперто PIN-кодом", qPrintable(fingerprint));
+        unlockKey(fingerprint);
+        reply(QStringLiteral("ok"));
+        return;
+    }
+    left = m_lock->property("waitLeft").toInt();
+    qCInfo(lcPair, "окно %s: неверный PIN%s", qPrintable(fingerprint), left > 0 ? " — ждать" : "");
+    reply(left > 0 ? QStringLiteral("wait") : QStringLiteral("wrong"), left);
+}
+
 void MirrorPairing::answer(const QString &access)
 {
     if (!m_pending)
         return;
-    finish(access == QLatin1String("once") || access == QLatin1String("always") ? access : QStringLiteral("denied"));
+    if (m_askUnlock)
+        finish(access == QLatin1String("unlock") ? access : QStringLiteral("denied"));
+    else
+        finish(access == QLatin1String("once") || access == QLatin1String("always") ? access : QStringLiteral("denied"));
 }
 
 void MirrorPairing::finish(const QString &access)
@@ -193,6 +281,16 @@ void MirrorPairing::finish(const QString &access)
     m_timeout.stop();
     if (!socket)
         return;
+    if (m_askUnlock) {   // «Разблокировать окно?»: unlock, denied, timeout
+        const QString result = access == QLatin1String("unlock") ? QStringLiteral("ok") : access;
+        if (result == QLatin1String("ok"))
+            unlockKey(m_asking.fingerprint);
+        qCInfo(lcPair, "окно компьютера «%s»: разблокировать — %s", qPrintable(m_asking.name), qPrintable(result));
+        socket->write(QJsonDocument(QJsonObject{{QStringLiteral("unlock"), result}}).toJson(QJsonDocument::Compact) + '\n');
+        socket->disconnectFromHost();
+        emit requestChanged();
+        return;
+    }
     QString result = access;
     if (access == QLatin1String("once") || access == QLatin1String("always")) {
         Entry e = m_asking;
@@ -218,7 +316,38 @@ void MirrorPairing::forget(const QString &fingerprint)
         return;
     qCInfo(lcPair, "компьютер %s забыт", qPrintable(fingerprint));
     save();
-    emit computersChanged();
+    changedLocks();
+}
+
+void MirrorPairing::lockKey(const QString &fingerprint)
+{
+    for (Entry &e : m_entries) {
+        if (e.fingerprint != fingerprint)
+            continue;
+        if (!e.locked) {
+            e.locked = true;
+            save();
+            qCInfo(lcPair, "окно компьютера «%s» заперто — ключ только к разблокировке", qPrintable(e.name));
+            changedLocks();
+        }
+        return;
+    }
+    qCInfo(lcPair, "окно заперто, ключ %s не наш (разработчика?) — запирается только окно",
+           qPrintable(fingerprint.isEmpty() ? QStringLiteral("—") : fingerprint));
+}
+
+void MirrorPairing::unlockKey(const QString &fingerprint)
+{
+    for (Entry &e : m_entries) {
+        if (e.fingerprint != fingerprint || !e.locked)
+            continue;
+        e.locked = false;
+        if (!e.always)
+            e.expires = QDateTime::currentMSecsSinceEpoch() + kLeaseMs;
+        save();
+        changedLocks();
+        return;
+    }
 }
 
 void MirrorPairing::lease(bool renew, const QString &fingerprint)
@@ -232,6 +361,9 @@ void MirrorPairing::lease(bool renew, const QString &fingerprint)
         } else {
             qCInfo(lcPair, "компьютер «%s» закрыл окно — временный доступ удалён", qPrintable(e.name));
             m_entries.removeAt(i);
+            save();
+            changedLocks();
+            return;
         }
         save();
         return;
@@ -246,10 +378,12 @@ void MirrorPairing::prune()
     if (m_entries.size() != before) {
         qCInfo(lcPair, "временный доступ истёк: убрано %lld", static_cast<long long>(before - m_entries.size()));
         save();
+        changedLocks();
     }
 }
 
-// authorized_keys: наши строки — с пометкой naomi-mirror:once:имя / naomi-mirror:always:имя, прочие — как есть
+// authorized_keys: наши строки — с пометкой naomi-mirror:once:имя / naomi-mirror:always:имя (окно заперто —
+// once-locked / always-locked), прочие — как есть
 void MirrorPairing::load()
 {
     QFile f(keysPath());
@@ -273,7 +407,9 @@ void MirrorPairing::load()
             m_foreign.append(line);
             continue;
         }
-        Entry e{fingerprintOf(blob), key, cleanName(tag.mid(1).join(u':')), tag[0] == QLatin1String("always"), 0};
+        // вид: once, always; окно заперто — once-locked, always-locked
+        Entry e{fingerprintOf(blob), key, cleanName(tag.mid(1).join(u':')), tag[0].startsWith(QLatin1String("always")), 0,
+                tag[0].endsWith(QLatin1String("-locked"))};
         if (!e.always) {
             const auto m = expiry.match(line.left(at));
             QString stamp = m.hasMatch() ? m.captured(1) : QString();
@@ -298,12 +434,13 @@ bool MirrorPairing::save()
     for (const QString &line : m_foreign)
         out += line.toUtf8() + '\n';
     for (const Entry &e : m_entries) {
-        QByteArray options = kOptions;
+        QByteArray options = e.locked ? kOptionsLocked : kOptions;
         if (!e.always)   // местное время телефона — так sshd читает expiry-time
             options += ",expiry-time=\"" + QDateTime::fromMSecsSinceEpoch(e.expires).toString(
                                                   QStringLiteral("yyyyMMddHHmmss")).toLatin1() + '"';
-        out += options + ' ' + e.key + ' ' + (kMark + (e.always ? QStringLiteral("always:") : QStringLiteral("once:"))
-                                               + e.name).toUtf8() + '\n';
+        out += options + ' ' + e.key + ' '
+             + (kMark + (e.always ? QStringLiteral("always") : QStringLiteral("once"))
+                + (e.locked ? QStringLiteral("-locked:") : QStringLiteral(":")) + e.name).toUtf8() + '\n';
     }
     QSaveFile f(keysPath());
     if (!f.open(QIODevice::WriteOnly) || f.write(out) != out.size() || !f.commit()) {

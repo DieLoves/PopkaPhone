@@ -111,6 +111,10 @@ int main(int argc, char **argv)
     WebLink web;                   // связь стола с «Браузером» (docs/WEB.md)
     MirrorPairing pairing;         // сопряжение окна Mirror: «пустить компьютер?» (mirror_pairing.h)
     QObject::connect(&streamService, &StreamService::mirrorLease, &pairing, &MirrorPairing::lease);
+    // блокировка окна Mirror (спека C9): ключ запертого — только к разблокировке; пока заперто — путь ADB не пускать
+    QObject::connect(&streamService, &StreamService::mirrorLock, &pairing, &MirrorPairing::lockKey);
+    QObject::connect(&pairing, &MirrorPairing::lockedChanged, &streamService, &StreamService::setMirrorLocked);
+    streamService.setMirrorLocked(pairing.anyLocked());
     QObject::connect(&pairing, &MirrorPairing::requestChanged, &power, [&pairing, &power] {
         if (!pairing.request().isEmpty())
             power.wake();   // запрос на экране: погасший телефон его бы не показал

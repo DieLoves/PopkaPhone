@@ -310,6 +310,8 @@ struct StreamService::Shared {
     // рядом могут понадобиться декодеры (у Android есть окна, и он не спит) — кодер оставляет им место
     // (StreamService::setDecodersNear, VenusEncoder::sharedOperatingRate)
     std::atomic<bool> decodersNear{false};
+    // заперто хоть одно окно Mirror (спека C9): пути не через sshd (ADB — без ключа, чей он, не узнать) — не пускать
+    std::atomic<bool> mirrorLocked{false};
     std::string mouse, screen, pad;   // настройки стола — JSON сообщений Mouse, Screen и Pad ("" — стол их ещё не дал)
     uint8_t cursor = stream::CursorArrow;   // форма курсора стола под мышью (Cursor) — с настройками, после Join
     bool cursorDirty = false;               // сменилась — зрителю одна она, по всем путям
@@ -667,6 +669,7 @@ private:
     void startViewer(Viewer &v);
     void parkViewer(Viewer &v);                  // стол на его экраны больше не выведен: пути — тихие
     void dropViewer(Viewer &v);                  // пропал: сеанс его кончился
+    void lockViewer(int id);                     // окно заперли (Lock): все его пути — прочь, и тихие
     void afterViewerLeft();
     void stopSession();                          // зрителей не осталось: кодер и кадры — прочь
     void reconcile();                            // план или экраны сменились: кому сеанс, кому тихо; главный; Show
@@ -1662,6 +1665,24 @@ void StreamService::Worker::dropViewer(Viewer &v)
     afterViewerLeft();
 }
 
+void StreamService::Worker::lockViewer(int id)
+{
+    Viewer *v = viewer(id);
+    if (v && v->live)
+        dropViewer(*v);
+    for (size_t k = m_paths.size(); k-- > 0;)
+        if (m_paths[k].viewer == id) {
+            ::close(m_paths[k].fd);
+            m_paths.erase(m_paths.begin() + long(k));
+        }
+    // забыть его сразу (на следующем круге), а не через kForgetUs: отпертое окно придёт с тем же билетом новым
+    // зрителем — как при первом подключении (известному зрителю сеанс начинается прямо на Join, и первый Hello шёл
+    // ещё с экраном телефона — окно на миг принимало его форму)
+    if (v)
+        v->goneSince = nowUs() - kForgetUs - 1;
+    qCInfo(lcStream, "окно %s заперли — его пути закрыты", v ? v->name.c_str() : "?");
+}
+
 void StreamService::Worker::afterViewerLeft()
 {
     if (!liveCount())
@@ -2655,8 +2676,23 @@ void StreamService::Worker::handle(size_t i, uint8_t type, const uint8_t *p, siz
         return;
     }
     const int fd = m_paths[i].fd;
+    // заперто окно Mirror (спека C9): новый путь не через sshd — это ADB (ключа нет, чьё окно — не узнать) — не пускать
+    if (!m_paths[i].viewer && m_s->mirrorLocked && m_paths[i].iface.empty()) {
+        qCInfo(lcStream, "путь не через SSH (ADB), а окно Mirror заперто — закрыт");
+        closePath(i);
+        return;
+    }
     if (type == stream::Screens) {   // кто он и какие экраны несёт — с любого пути, и с тихого
         onScreens(i, p, n);
+        return;
+    }
+    if (type == stream::Lock) {   // окно Mirror заперли (спека C9) — с любого пути, и с тихого
+        const QString fingerprint = QString::fromLatin1(reinterpret_cast<const char *>(p), qsizetype(std::min<size_t>(n, 64)));
+        post([svc = m_service, fingerprint] { emit svc->mirrorLock(fingerprint); });
+        if (m_paths[i].viewer)
+            lockViewer(m_paths[i].viewer);
+        else
+            closePath(i);
         return;
     }
     if (m_paths[i].park) {   // стол этому зрителю не показывают: тихий путь — только пинг (жив ли) и «стол сюда»
@@ -3727,6 +3763,11 @@ void StreamService::setDecodersNear(bool near)
 {
     if (m_shared->decodersNear.exchange(near) != near)
         m_shared->wake();
+}
+
+void StreamService::setMirrorLocked(bool locked)
+{
+    m_shared->mirrorLocked = locked;
 }
 
 void StreamService::idleTest()

@@ -10,7 +10,7 @@
 // NAOMI_MIRROR_DUMP=файл.h264 — принятый поток (разбор качества: ffmpeg -debug qp, docs/STREAM.md, «Качество»).
 // NAOMI_MIRROR_MINIMIZED=1 — окно сразу свёрнутым, не уводя фокус: замеры связи и телефона, пока за компьютером
 // работают (показ в свёрнутом окне стоит — «не показано» в HUD растёт, это не потери).
-const { app, BrowserWindow, Menu, clipboard, ipcMain, screen } = require('electron');
+const { app, BrowserWindow, Menu, clipboard, ipcMain, powerMonitor, screen } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { execFile, execFileSync } = require('child_process');
@@ -149,6 +149,9 @@ app.whenReady().then(() => {
   // своё меню без «Правка»: ⌘C, ⌘V, ⌘A и прочие клавиши уходят в окно телефона, а не в Electron
   const win = createWindow();
   const show = (mode) => win.webContents.send('mode', mode);
+  // блокировка окна (спека C9; renderer.js, «Блокировка окна»): сочетанием, из меню и сама — когда запирается система
+  const lock = () => win.webContents.send('lock');
+  powerMonitor.on('lock-screen', lock);
   if (process.platform === 'darwin') {
     Menu.setApplicationMenu(Menu.buildFromTemplate([
       { role: 'appMenu' },
@@ -159,6 +162,7 @@ app.whenReady().then(() => {
           { label: 'Экран телефона', accelerator: 'Cmd+2', click: () => show('phone') },
           { type: 'separator' },
           { role: 'reload', label: 'Переподключить' },
+          { label: 'Заблокировать окно', accelerator: 'Cmd+Ctrl+L', click: lock },
           { role: 'toggleDevTools' },
         ],
       },
@@ -174,6 +178,7 @@ app.whenReady().then(() => {
       Digit2: () => show('phone'),
       KeyI: () => win.webContents.send('hud'),
       KeyR: () => win.webContents.reload(),
+      KeyL: lock,
       ShiftKeyI: () => win.webContents.toggleDevTools(),
     };
     const item = (label, accelerator, code) => ({ label, accelerator, registerAccelerator: false, click: keys[code] });
@@ -185,6 +190,7 @@ app.whenReady().then(() => {
         item('Цифры связи', 'Ctrl+Alt+I', 'KeyI'),
         { type: 'separator' },
         item('Переподключить', 'Ctrl+Alt+R', 'KeyR'),
+        item('Заблокировать окно', 'Ctrl+Alt+L', 'KeyL'),
         item('Инструменты разработчика', 'Ctrl+Alt+Shift+I', 'ShiftKeyI'),
       ],
     }]));

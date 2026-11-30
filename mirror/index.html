@@ -42,6 +42,28 @@
   #pair .code { font: 34px ui-monospace, Menlo, Consolas, monospace; letter-spacing: 4px; margin: 12px 0; text-transform: none; }
   #pair .note { color: #a9a49a; line-height: 1.6; }
   body.pairing #pair { display: block; }
+  /* блокировка окна (спека C9): стола не видно — обои и часы заставки, поверх — поле PIN телефона */
+  body.locked canvas, body.locked #guest { visibility: hidden; }
+  #lock {
+    position: absolute; left: 50%; bottom: 14%; transform: translateX(-50%); padding: 20px 28px; border-radius: 16px;
+    background: rgba(14, 15, 12, .78); border: 1px solid rgba(216, 178, 90, .35); color: #ece9e3; text-align: center;
+    font: 500 11px -apple-system, "Google Sans", sans-serif; letter-spacing: 1.2px; text-transform: uppercase;
+    display: none; width: 300px; user-select: none;
+  }
+  body.locked #lock { display: block; }
+  #lock input {
+    display: block; width: 100%; box-sizing: border-box; margin: 14px 0 10px; padding: 8px 10px; border-radius: 10px;
+    border: 1px solid rgba(236, 233, 227, .25); background: rgba(0, 0, 0, .35); color: #ece9e3; outline: none;
+    font: 22px ui-monospace, Menlo, Consolas, monospace; letter-spacing: 6px; text-align: center;
+  }
+  #lock input:focus { border-color: rgba(216, 178, 90, .7); }
+  #lock .note { color: #a9a49a; line-height: 1.6; min-height: 1.6em; text-transform: none; letter-spacing: .3px; font-size: 12px; }
+  #lock button {
+    margin-top: 10px; padding: 7px 14px; border-radius: 10px; border: 1px solid rgba(236, 233, 227, .25);
+    background: transparent; color: #ece9e3; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer;
+  }
+  #lock button:hover { border-color: rgba(216, 178, 90, .7); }
+  #lock button:disabled { opacity: .45; cursor: default; }
 </style>
 </head>
 <body>
@@ -54,6 +76,10 @@
 <div id="status">подключаюсь…</div>
 <div id="pair"><div style="color:#d8b25a">пустить этот компьютер?</div><div class="code"></div>
   <div class="note">ответьте на телефоне: «только сейчас» — пока открыто это окно, «всегда» — запомнить компьютер</div></div>
+<div id="lock"><div style="color:#d8b25a">окно заперто</div>
+  <input id="lockPin" type="password" inputmode="numeric" autocomplete="off" maxlength="16" placeholder="PIN телефона">
+  <div class="note" id="lockNote">PIN телефона и Enter</div>
+  <button id="lockAsk">спросить на телефоне</button></div>
 <div id="hud"></div>
 <script src="renderer.js"></script>
 </body>

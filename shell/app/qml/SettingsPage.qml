@@ -168,7 +168,8 @@ Item {
                     lit: naomiStream.enabled && live.length > 0
                     onOpened: root.section = "screens"
                 }
-                // компьютеры, пущенные «всегда» (окно Mirror, сопряжение — mirror_pairing.h): «забыть» — доступ убран
+                // компьютеры, пущенные «всегда», и с запертым окном (окно Mirror, сопряжение — mirror_pairing.h; спека
+                // C9): «забыть» — доступ убран
                 Repeater {
                     model: naomiPairing.computers
                     Item {
@@ -186,7 +187,8 @@ Item {
                             anchors.right: forgetButton.left; anchors.rightMargin: 12
                             anchors.verticalCenter: parent.verticalCenter
                             elide: Text.ElideRight
-                            text: modelData.name + " · всегда"
+                            text: modelData.name + (modelData.always ? " · всегда" : " · только сейчас")
+                                  + (modelData.locked ? " · окно заперто" : "")
                             color: Theme.amber
                             font.pixelSize: 10
                         }

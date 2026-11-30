@@ -14,6 +14,8 @@
 //    — заставка без дока: обои стола и часы, как у приставки, один тихий путь (пинг раз в 30 с), ввод не идёт; щелчок
 //    или клавиша — «стол сюда» (Wake). Вывели (Switch 1) — подключиться заново сразу, заставка тает в картинку;
 //    мышь другого экрана (приставки) видна стрелкой (CursorAt).
+//  • блокировка окна (спека C9; Ctrl+Alt+L, меню, само — когда запирается Windows): телефону Lock, пути закрыты,
+//    заставка и поле PIN телефона; отпирает телефон («Блокировка окна» ниже).
 // Протокол — shell/stream/stream_protocol.h.
 const { execFile, spawn } = require('child_process');
 const { pathToFileURL } = require('url');
@@ -66,7 +68,7 @@ const PORT = 8478;
 const T = { HELLO: 1, VIDEO: 2, PONG: 3, ROUTE: 4, AUDIO: 8, SWITCH: 9, PING: 10, TOUCH: 11, SCROLL: 12, KEY: 13, KEYFRAME: 14,
   NAV: 15, VIEWER: 16, MODE: 17, POINTER: 18, JOIN: 19, USE: 20, INPUT: 21, DESKSIZE: 22, WANT: 23, AWAY: 27,
   REVEAL: 28, AWAYSHOWN: 29, WAKE: 30, SCREEN: 32, CURSOR: 34, SCREENS: 38, SHOW: 39, CURSORAT: 40, WALLPAPER: 41,
-  LEASE: 47 };
+  LEASE: 47, LOCK: 48 };
 // форма курсора стола (Cursor, stream_protocol.h CursorShape) — системным курсором macOS: края окон, текст, ссылки
 const CURSOR_CSS = ['default', 'pointer', 'text', 'ew-resize', 'ns-resize', 'nwse-resize', 'nesw-resize', 'move',
   'grabbing', 'progress', 'not-allowed', 'crosshair', 'none'];
@@ -363,6 +365,11 @@ function open(way, use) {
   me.stderr.on('data', (d) => {
     const text = d.toString().trim();
     if (/Permission denied/.test(text)) me.denied = true;
+    // ключ пускают, а к трансляции — нет: окно этого компьютера заперто на телефоне (его закрыли запертым)
+    if (/administratively prohibited/.test(text) && !locked) {
+      console.log('телефон: окно этого компьютера заперто — экран блокировки');
+      lockWindow(false);
+    }
     console.warn(`ssh (${way}):`, text);
   });
   me.on('exit', () => {
@@ -484,6 +491,7 @@ function wake() {
 
 async function keepRoute() {
   if (!wantCodec) return;   // ещё выясняем кодек (внизу файла)
+  if (locked) return;       // окно заперто: путей нет, пока телефон не отопрёт («Блокировка окна»)
   const now = Date.now();
   const link = !ONLY_WIFI && !ONLY_ADB && cableLink();
   const cable = paths.get('кабель');
@@ -583,11 +591,149 @@ async function pairStep(now, link) {
 function sendLease(renew) {
   send(T.LEASE, Buffer.concat([Buffer.from([renew ? 1 : 0]), Buffer.from(pairing.fingerprint(), 'latin1')]));
 }
-setInterval(() => { if (pairing.once) sendLease(true); }, 120000);
+// заперто — путей трансляции нет: продлевать и «забывать» через порт разблокировки (pairing.ask)
+setInterval(() => {
+  if (!pairing.once) return;
+  if (!locked) return sendLease(true);
+  const host = phoneHost();
+  if (host) pairing.ask(host, { lease: 1, key: pairing.keyLine() });
+}, 120000);
 ipcRenderer.on('bye', () => {
-  if (pairing.once) sendLease(false);
-  setTimeout(() => ipcRenderer.send('bye-done'), 100);   // слово — в трубы ssh, потом окно закроется
+  if (pairing.once && !locked) sendLease(false);
+  const host = locked && pairing.once && phoneHost();
+  if (host) pairing.ask(host, { lease: 0, key: pairing.keyLine() });   // не успеет — истечёт на телефоне сам
+  setTimeout(() => ipcRenderer.send('bye-done'), host ? 500 : 100);   // слово — в трубы ssh, потом окно закроется
 });
+
+// ---------- блокировка окна (спека C9) ----------
+// Запереть (Ctrl+Alt+L, меню, само — когда запирается Windows): телефону Lock по всем живым путям — он переписывает
+// строку ключа этого компьютера (только к разблокировке, порт 8479) и закрывает пути окна; путей нет — Lock новым
+// подключением (tellLock). Здесь — пути закрыть, звук прочь, стол спрятать: заставка (обои и часы) и поле PIN.
+// Отпереть — PIN телефона или «спросить на телефоне»: ssh -W 127.0.0.1:8479 тем же ключом (pairing.ask), проверяет
+// телефон. Запертость помнит sessionStorage — Ctrl+Alt+R не отпирает; окно закрыли и открыли — о ней скажет телефон
+// (путь: «administratively prohibited»). Ключ разработчика телефон не запирает — тогда заперто только окно.
+const lockPinEl = document.getElementById('lockPin'), lockNoteEl = document.getElementById('lockNote');
+const lockAskEl = document.getElementById('lockAsk');
+let locked = false;       // окно заперто
+let lockTold = false;     // телефон знает (Lock дошёл или ключ уже заперт)
+let lockBusy = false;     // идёт разговор с телефоном
+const lockNote = (text) => { lockNoteEl.textContent = text; };
+function lockFp() {
+  if (pairing.dev) return '';
+  try { return pairing.fingerprint(); } catch { return ''; }
+}
+function phoneHost() {   // куда стучаться за разблокировкой: кабель, иначе Wi-Fi
+  if (DIRECT.length) return null;
+  if (!ONLY_WIFI && !ONLY_ADB && cableLink()) return CABLE;
+  return ONLY_CABLE || ONLY_ADB ? null : wifiHost();
+}
+
+function lockWindow(tell = true) {
+  if (locked) return;
+  locked = true;
+  lockTold = !tell;
+  try { sessionStorage.setItem('naomiLocked', '1'); } catch {}
+  if (tell) {
+    const fp = Buffer.from(lockFp(), 'latin1');
+    paths.forEach((p) => { if (p.ready) { sendOn(p, T.LOCK, fp); lockTold = true; } });
+  }
+  setTimeout(() => {   // слово — в трубы ssh; что телефон не закрыл сам — закрыть
+    paths.forEach((p) => { p.dropped = true; p.kill(); });
+    paths.clear();
+    active = null;
+    showVia();
+  }, 300);
+  if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
+  clearTimeout(clockLater);
+  entering = false;
+  shown = false;   // отпертое окно начнёт с заставки, картинка проявится первым кадром
+  document.body.classList.remove('pairing');
+  document.body.classList.add('locked');
+  splash(true, 250, 180);
+  status('');
+  lockPinEl.value = '';
+  lockNote('PIN телефона и Enter');
+  lockAskEl.disabled = false;
+  setTimeout(() => lockPinEl.focus(), 0);
+  console.log(`окно заперто${tell ? '' : ' (на телефоне)'}`);
+  if (!lockTold) tellLock();
+}
+
+// путей не было — Lock своим подключением к трансляции: телефон запрёт ключ и закроет его. Ключ уже заперт —
+// трансляцию не дают («administratively prohibited»): телефон и так знает
+let lockTelling = false;
+function tellLock() {
+  if (!locked || lockTold || lockTelling) return;
+  const host = phoneHost();
+  const s = host && pairing.tunnel(host, PORT);
+  if (!s) { setTimeout(tellLock, 3000); return; }
+  lockTelling = true;
+  let err = '';
+  s.stdin.on('error', () => {});
+  s.stderr.on('data', (d) => { err += d.toString(); });
+  sendOn(s, T.LOCK, Buffer.from(lockFp(), 'latin1'));
+  const giveUp = setTimeout(() => s.kill(), 6000);
+  s.on('exit', (code) => {
+    clearTimeout(giveUp);
+    lockTelling = false;
+    if (code === 0 || /administratively prohibited/.test(err)) {
+      lockTold = true;
+      console.log('телефон знает: окно заперто');
+    } else {
+      setTimeout(tellLock, 3000);
+    }
+  });
+}
+
+async function unlockWindow(ask) {
+  if (!locked || lockBusy) return;
+  const pin = lockPinEl.value.trim();
+  if (!ask && !pin) return;
+  const host = phoneHost();
+  if (!host) return lockNote('телефона не видно: нужен кабель или Wi-Fi');
+  if (!lockTold) { tellLock(); return lockNote('телефон ещё не знает о блокировке — минуту'); }
+  lockBusy = true;
+  lockAskEl.disabled = true;
+  lockNote(ask ? 'ответьте на телефоне' : 'проверяю…');
+  const r = await pairing.ask(host, ask ? { unlock: 1, key: pairing.keyLine(), name: os.hostname(), ask: 1 }
+    : { unlock: 1, key: pairing.keyLine(), pin }, ask ? 150000 : 8000);
+  lockBusy = false;
+  lockAskEl.disabled = false;
+  lockPinEl.value = '';
+  console.log(`разблокировка: ${r.unlock || r.fail}`);
+  if (r.unlock === 'ok') return unlocked();
+  if (r.fail === 'prohibited') {   // ключ на телефоне не заперт: Lock не дошёл — сказать снова
+    lockTold = false;
+    tellLock();
+    return lockNote('телефон не знал о блокировке — ещё раз через минуту');
+  }
+  lockNote({
+    wrong: 'неверный PIN', wait: `подождите ${r.left || 30} с`, nopin: 'у телефона нет PIN — спросите на телефоне',
+    denied: 'на телефоне — «нет»', timeout: 'на телефоне не ответили', busy: 'телефон занят другим запросом',
+  }[r.unlock] || 'телефон не отвечает');
+  lockPinEl.focus();
+}
+
+function unlocked() {
+  locked = false;
+  lockTold = false;
+  try { sessionStorage.removeItem('naomiLocked'); } catch {}
+  document.body.classList.remove('locked');
+  lockPinEl.blur();
+  retryAt['кабель'] = retryAt.adb = retryAt['wi-fi'] = 0;
+  status('подключаюсь…');
+  console.log('окно отперто');
+  keepRoute();
+}
+
+lockPinEl.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); unlockWindow(false); }
+});
+lockAskEl.addEventListener('click', () => unlockWindow(true));
+// заперто — клавиши только полю PIN: окно вернулось в фокус, щелчок мимо поля — оно снова в фокусе
+addEventListener('focus', () => { if (locked) lockPinEl.focus(); });
+addEventListener('mousedown', (e) => { if (locked && e.target !== lockAskEl) { e.preventDefault(); lockPinEl.focus(); } });
+ipcRenderer.on('lock', () => lockWindow(true));
 
 setInterval(keepRoute, 100);
 setInterval(() => paths.forEach((p) => { if (!p.quiet) pingOn(p); }), 100);
@@ -1091,11 +1237,11 @@ const DESK_CMD = {
 
 const shotKeys = new Set();   // ⇧⌥3 / ⇧⌥4, ушедшие столу: их отпускание — тоже клавишей
 
-// Windows и Linux: Ctrl — это Ctrl стола и телефона. Свои сочетания окна — Ctrl+Alt+1 / 2 / I / R (main.js) и F11;
+// Windows и Linux: Ctrl — это Ctrl стола и телефона. Свои сочетания окна — Ctrl+Alt+1 / 2 / I / R / L (main.js) и F11;
 // Ctrl+V — текст буфера компьютера (как ⌘V на Mac), Ctrl+↑ / Ctrl+↓ на экране телефона — «домой» / шторка.
 // Остальные Ctrl+… — сочетаниями стола: Ctrl+буква — латинской буквой клавиши при любой раскладке.
 function onKeyPc(e, down) {
-  if (e.ctrlKey && e.altKey && !altGr(e) && ['Digit1', 'Digit2', 'KeyI', 'KeyR'].includes(e.code)) {
+  if (e.ctrlKey && e.altKey && !altGr(e) && ['Digit1', 'Digit2', 'KeyI', 'KeyR', 'KeyL'].includes(e.code)) {
     e.preventDefault();   // сочетания окна — их выполняет main.js (сюда доходит только отпускание)
     return true;
   }
@@ -1129,6 +1275,7 @@ function paste() {
 }
 
 function onKey(e, down) {
+  if (locked) return;   // окно заперто: клавиши — полю PIN, столу ничего
   if (off) {   // заставка: клавиша (не ⌘-сочетание окна и не один модификатор) — «стол сюда»
     if (down && !e.metaKey && !['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key)) {
       e.preventDefault();
@@ -1191,6 +1338,8 @@ window.addEventListener('keyup', (e) => onKey(e, false));
 
 if (process.env.NAOMI_MIRROR_HUD) document.body.classList.add('hud');
 ipcRenderer.on('hud', () => document.body.classList.toggle('hud'));
+// заперли, потом «Переподключить» (Ctrl+Alt+R): страница новая, а окно — всё ещё заперто
+try { if (sessionStorage.getItem('naomiLocked') === '1') lockWindow(true); } catch {}
 if (wantCodec) keepRoute();
 else {
   VideoDecoder.isConfigSupported({ codec: 'hev1.1.6.L156.B0', hardwareAcceleration: 'prefer-hardware', optimizeForLatency: true })

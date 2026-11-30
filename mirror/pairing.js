@@ -10,7 +10,7 @@ const fs = require('fs');
 const net = require('net');
 const os = require('os');
 const path = require('path');
-const { execFileSync } = require('child_process');
+const { execFileSync, spawn } = require('child_process');
 
 const PAIR_PORT = 8479;
 // ssh и ssh-keygen: на Windows — системные (OpenSSH Windows), а не из Git, если он раньше в PATH: ключ, сделанный одним,
@@ -73,6 +73,46 @@ function createPairing({ userData, dev }) {
       try { fs.unlinkSync(stateFile); } catch {}
     },
     retry() { refused = ''; },
+    // ключ, которым входим, — строкой, как в запросе сопряжения (у ключа разработчика — его .pub; нет — пусто)
+    keyLine() {
+      try {
+        return (useDev ? fs.readFileSync(dev.key + '.pub', 'utf8') : fs.readFileSync(key + '.pub', 'utf8'))
+          .trim().split(/\s+/).slice(0, 2).join(' ');
+      } catch { return ''; }
+    },
+    // ssh -W к порту телефона (127.0.0.1:port) тем же ключом, что и трансляция: процесс ssh, stdin/stdout — сам порт
+    tunnel(host, port) {
+      const auth = this.auth();
+      if (!auth) return null;
+      return spawn(sshBin('ssh'), [
+        '-i', auth.key, '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=4',
+        '-o', `UserKnownHostsFile="${auth.knownHosts.replace(/\\/g, '/')}"`, '-o', `HostKeyAlias=${auth.alias}`,
+        '-W', `127.0.0.1:${port}`, `phablet@${host}`,
+      ], { windowsHide: true });
+    },
+    // Блокировка окна (спека C9): строка JSON порту 8479 через ssh -W (запертый ключ телефон пускает только туда) и
+    // ответ одной строкой. Итог — объект ответа, или { fail: 'prohibited' } (ключ не заперт: к 8479 не пускают),
+    // { fail: 'nolink' } (нет связи, нечем войти), { fail: 'sent' } (ответа не ждали: lease)
+    ask(host, msg, waitMs = 8000) {
+      return new Promise((done) => {
+        const s = this.tunnel(host, PAIR_PORT);
+        if (!s) return done({ fail: 'nolink' });
+        let buf = '', err = '', result = null;
+        const finish = (r) => { if (!result) { result = r; clearTimeout(timer); s.kill(); done(r); } };
+        const timer = setTimeout(() => finish({ fail: 'nolink' }), waitMs);
+        s.stdin.on('error', () => {});
+        s.stdin.write(JSON.stringify(msg) + '\n');
+        if (msg.lease !== undefined) setTimeout(() => finish({ fail: 'sent' }), 3000);
+        s.stderr.on('data', (d) => { err += d.toString(); });
+        s.stdout.on('data', (d) => {
+          buf += d.toString('utf8');
+          const i = buf.indexOf('\n');
+          if (i < 0) return;
+          try { finish(JSON.parse(buf.slice(0, i))); } catch { finish({ fail: 'nolink' }); }
+        });
+        s.on('exit', () => finish({ fail: /administratively prohibited/.test(err) ? 'prohibited' : msg.lease !== undefined ? 'sent' : 'nolink' }));
+      });
+    },
     // запрос по кабелю; onCode(код) — показать его, пока на телефоне решают. Итог: once, always, denied, timeout, busy,
     // nolink (телефон не ответил на порт сопряжения)
     pair(host, onCode) {
