@@ -138,6 +138,10 @@ cableWatch.on('message', (up) => {
 });
 ipcMain.on('cable-net', (e) => { e.returnValue = cableNet; });
 
+// раскладка Windows, какая сейчас (null — ещё не знаем или не Windows): странице при загрузке и после Ctrl+Alt+R
+let layoutNow = null;
+ipcMain.on('layout-now', (e) => { e.returnValue = layoutNow; });
+
 // ⌘V: текст буфера Mac — странице (у неё модуля clipboard нет)
 ipcMain.handle('clipboard-text', () => clipboard.readText());
 // на столе скопировали текст (Clip, спека C5) — в буфер компьютера; на Windows концы строк — CRLF
@@ -155,6 +159,12 @@ app.whenReady().then(() => {
   // блокировка окна (спека C9; renderer.js, «Блокировка окна»): сочетанием, из меню и сама — когда запирается система
   const lock = () => win.webContents.send('lock');
   powerMonitor.on('lock-screen', lock);
+  // раскладка Windows (layout-win.js): смена — странице (EN / RU на панели стола), щелчок по ним на столе — сюда
+  const layout = require('./layout-win').watchLayout(win, (ru) => {
+    layoutNow = ru;
+    if (!win.isDestroyed()) win.webContents.send('layout', ru);
+  });
+  ipcMain.on('layout-set', (_e, ru) => { if (layout) layout.set(!!ru); });
   if (process.platform === 'darwin') {
     Menu.setApplicationMenu(Menu.buildFromTemplate([
       { role: 'appMenu' },

@@ -825,8 +825,10 @@ function handle(me, type, body) {
       ipcRenderer.send('clipboard-write', text);
       console.log(`буфер стола → компьютер: ${text.length} знаков`);
     }
-  } else if (type === T.LAYOUT) {   // щелчок по EN / RU на панели стола: раскладку Windows отсюда не сменить — своя
-    if (!IS_MAC && layoutRu !== null) send(T.LAYOUT, Buffer.from([layoutRu ? 1 : 0]));
+  } else if (type === T.LAYOUT) {   // щелчок по EN / RU на панели стола: Windows — сменить раскладку окна (main.js),
+    // ответ — когда сменится; где сменить нечем — ответить своей
+    if (IS_WIN) ipcRenderer.send('layout-set', body[0] === 1);
+    else if (!IS_MAC && layoutRu !== null) send(T.LAYOUT, Buffer.from([layoutRu ? 1 : 0]));
   } else if (type === T.WALLPAPER) {   // обои стола — заставке: помнятся до следующего запуска
     const hash = body.subarray(0, 16).toString().replace(/\0+$/, ''), jpeg = body.subarray(16);
     if (hash !== wallHash) {
@@ -1292,8 +1294,9 @@ function paste() {
   });
 }
 
-// Раскладка (спека C5): EN / RU на панели стола — по раскладке Windows. Её Chromium называет картой клавиш
-// (navigator.keyboard.getLayoutMap: KeyQ — «й» или «q»), пока окно в фокусе — раз в секунду; набранная буква — сразу
+// Раскладка (спека C5): EN / RU на панели стола — по раскладке Windows: её знает main.js (layout-win.js — у самой
+// Windows, по смене); набранная буква — тоже сразу (и на Linux, где спросить некого). navigator.keyboard.getLayoutMap
+// не годится: на Windows он отвечал «q» и при русской — индикатор мигал RU → EN
 let layoutRu = null, clipIn = null;
 function setLayoutRu(ru) {
   if (ru === layoutRu) return;
@@ -1302,14 +1305,11 @@ function setLayoutRu(ru) {
   send(T.LAYOUT, Buffer.from([ru ? 1 : 0]));
 }
 const CYRILLIC = /\p{Script=Cyrillic}/u;
-function checkLayout() {
-  if (IS_MAC || !navigator.keyboard || !document.hasFocus()) return;
-  navigator.keyboard.getLayoutMap().then((m) => {
-    const q = m.get('KeyQ') || '';
-    if (q) setLayoutRu(CYRILLIC.test(q));
-  }).catch(() => {});
+if (!IS_MAC) {
+  ipcRenderer.on('layout', (_e, ru) => setLayoutRu(ru));
+  const now = ipcRenderer.sendSync('layout-now');
+  if (now !== null) setLayoutRu(now);
 }
-if (!IS_MAC) { setInterval(checkLayout, 1000); addEventListener('focus', checkLayout); checkLayout(); }
 
 function onKey(e, down) {
   if (locked) return;   // окно заперто: клавиши — полю PIN, столу ничего
