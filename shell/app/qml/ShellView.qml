@@ -1,6 +1,7 @@
-// НаомиФон — оболочка: главный экран, программы, строка состояния, шторка, HUD. Экрана блокировки нет (решение
-// пользователя, 12 ноября 2026): включили экран — главный; AOD — он же, притушенный (AodScreen).
-// Слои снизу вверх: обои → главный экран → программа → строка состояния и зоны жестов → HUD → шторка → AOD.
+// НаомиФон — оболочка: блокировка, главный экран, программы, шторка, HUD. Блокировка (LockScreen, решение
+// пользователя 30 ноября 2026: свайп вверх и PIN) встаёт при гашении экрана и запуске; AOD — она же, притушенная
+// (AodScreen). Слои снизу вверх: мир (обои → главный экран → программа → клавиатура) → блокировка → зоны жестов →
+// HUD → шторка → AOD.
 // Программа — страница оболочки («Настройки», экраны проекта студии — "screen:<id>", ProjectPage) или окно
 // отдельного процесса («Наоми», «Заметки»)
 // (Wayland-клиент, Main.qml → addWindow). Жесты: снизу вверх — домой (программа уменьшается за пальцем;
@@ -297,8 +298,10 @@ Item {
     Connections {
         target: naomiPower
         function onDisplayOnChanged() {
-            if (!naomiPower.displayOn)
+            if (!naomiPower.displayOn) {
                 root.goHome()
+                root.lock()
+            }
         }
     }
     // на главный сразу, без перехода (экран погас или ушёл в чёрный по пути в AOD): программа живёт дальше
@@ -312,7 +315,55 @@ Item {
         }
     }
 
-    // главный и программа уходят из-под шторки (QuickSettings: contentDy, contentAlpha)
+    // клавиатура оболочки — для её собственных полей («Настройки»); у программ-процессов клавиатура своя, в их
+    // окне (Naomi.Ui: KeyboardPanel, docs/KEYBOARD.md) — оболочка их окна под клавиатуру не сжимает
+    readonly property bool keyboardUp: naomiKeyboard !== null && naomiKeyboard.visible && naomiPower.displayOn
+    property real keyboardShown: keyboardUp ? 1 : 0
+    Behavior on keyboardShown {
+        NumberAnimation { duration: root.keyboardUp ? keyboard.openMs : keyboard.closeMs; easing.type: Theme.easing }
+    }
+    onKeyboardUpChanged: {
+        naomiKeyboard.setRect(0, keyboardUp ? height - keyboard.height : height, width, keyboardUp ? keyboard.height : 0)
+        fitWindow()
+    }
+    // Блокировка (LockScreen; решение пользователя 30 ноября 2026 — свайп вверх и PIN, LockConfig): встаёт, когда
+    // экран погас (или ушёл в AOD через чёрный — AodScreen covered) и при запуске оболочки (телефон включили).
+    // Под ней — весь «мир» оболочки (world: обои, главный, программа, клавиатура); разблокировка его проявляет
+    // (lockScreen.reveal). Шторка тянется и на блокировке; то, что из шторки открывает программу, сначала снимает
+    // блокировку (whenUnlocked: с PIN — после кода)
+    LockConfig { id: lockConf }
+    property bool locked: true
+    property var afterUnlock: null
+    function lock() {
+        afterUnlock = null
+        if (!locked) lockScreen.reset()
+        locked = true
+    }
+    function whenUnlocked(fn) {
+        if (!locked) { fn(); return }
+        afterUnlock = fn
+        lockScreen.ask()
+    }
+    function unlockDone() {
+        locked = false
+        const fn = afterUnlock
+        afterUnlock = null
+        if (fn) fn()
+    }
+
+    // главный и программа уходят из-под шторки (QuickSettings: contentDy, contentAlpha); под блокировкой —
+    // разблокировка «Android» (LockScreen): мир растёт 0,95 → 1 от точки на 66 % высоты, поднимается на 5 % высоты
+    // и проявляется между 5 и 60 % хода
+    Item {
+    id: world
+    anchors.fill: parent
+    readonly property real r: root.locked ? lockScreen.reveal : 1
+    visible: r > 0
+    opacity: Math.max(0, Math.min(1, (r - 0.05) / 0.55))
+    transform: [
+        Scale { origin.x: world.width / 2; origin.y: world.height * 0.66; xScale: 0.95 + 0.05 * world.r; yScale: 0.95 + 0.05 * world.r },
+        Translate { y: (1 - world.r) * world.height * 0.05 }
+    ]
     Wallpaper {   // обои главного
         anchors.fill: parent
         visible: root.wallHome && quick.contentAlpha > 0 && opacity > 0
@@ -369,6 +420,7 @@ Item {
                 still: root.app === "settings" && appAx.atRest && appAx.progress === 1
                 hudOn: root.hudOn
                 onHudToggled: root.hudOn = !root.hudOn
+                lock: lockConf
                 keyboardHeight: keyboard.height * root.keyboardShown
             }
             onLoaded: {
@@ -424,17 +476,6 @@ Item {
         }
     }
 
-    // клавиатура оболочки — для её собственных полей («Настройки»); у программ-процессов клавиатура своя, в их
-    // окне (Naomi.Ui: KeyboardPanel, docs/KEYBOARD.md) — оболочка их окна под клавиатуру не сжимает
-    readonly property bool keyboardUp: naomiKeyboard !== null && naomiKeyboard.visible && naomiPower.displayOn
-    property real keyboardShown: keyboardUp ? 1 : 0
-    Behavior on keyboardShown {
-        NumberAnimation { duration: root.keyboardUp ? keyboard.openMs : keyboard.closeMs; easing.type: Theme.easing }
-    }
-    onKeyboardUpChanged: {
-        naomiKeyboard.setRect(0, keyboardUp ? height - keyboard.height : height, width, keyboardUp ? keyboard.height : 0)
-        fitWindow()
-    }
     Item {   // клавиатура оболочки — в тех же переходах, что и её страница (appLayer): ездит с ней одним окном
         anchors.fill: parent
         visible: root.app === "" ? root.keyboardUp : appLayer.visible
@@ -452,6 +493,20 @@ Item {
             visible: root.keyboardShown > 0
             onHideRequested: Qt.inputMethod.hide()
         }
+    }
+    }   // world
+
+    LockScreen {
+        id: lockScreen
+        anchors.fill: parent
+        visible: root.locked && quick.contentAlpha > 0
+        enabled: root.locked
+        lock: lockConf
+        now: root.now
+        shiftX: aod.shiftX; shiftY: aod.shiftY   // (в AOD — против выгорания)
+        opacity: quick.contentAlpha
+        transform: Translate { y: quick.contentDy }
+        onUnlocked: root.unlockDone()
     }
 
     // жест «домой»: снизу вверх
@@ -556,15 +611,15 @@ Item {
         onHudToggled: root.hudOn = !root.hudOn
         onWifiRequested: {
             quick.close()
-            root.openApp("settings", "wifi")
+            root.whenUnlocked(() => root.openApp("settings", "wifi"))
         }
         onBluetoothRequested: {
             quick.close()
-            root.openApp("settings", "bluetooth")
+            root.whenUnlocked(() => root.openApp("settings", "bluetooth"))
         }
         onScreensRequested: {
             quick.close()
-            root.openApp("settings", "screens")
+            root.whenUnlocked(() => root.openApp("settings", "screens"))
         }
     }
 
@@ -588,10 +643,11 @@ Item {
         visible: root.aodAmount > 0
         amount: root.aodAmount
         screen: root.projectAod
-        // на экране главный, ничего поверх: AOD — на месте; иначе — через чёрный, под ним — на главный
-        homeUnder: root.app === "" && appAx.atRest && quick.contentAlpha >= 1
+        // на экране блокировка в покое, ничего поверх: AOD — на месте; иначе — через чёрный, под ним — на главный и
+        // блокировка
+        homeUnder: root.locked && !lockScreen.busy && lockScreen.p === 0 && quick.contentAlpha >= 1
         deep: naomiPower.deep
         now: root.now
-        onCovered: root.goHome()
+        onCovered: { root.goHome(); root.lock() }
     }
 }

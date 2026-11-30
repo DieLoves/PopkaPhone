@@ -17,7 +17,8 @@ Item {
     property bool still                 // открыты, и переход оболочки закончился
     property bool hudOn
     signal hudToggled()
-    property string section: ""         // "" — главная, "wifi", "bluetooth", "screens"
+    property var lock: null             // LockConfig оболочки — раздел «Блокировка»
+    property string section: ""         // "" — главная, "wifi", "bluetooth", "screens", "lock"
     property string shown: ""           // раздел на экране: остаётся, пока он уходит обратно
     property bool instant: false        // смена раздела без перехода (страница спрятана)
     onSectionChanged: {
@@ -40,7 +41,8 @@ Item {
 
     // для жеста «назад» оболочки: что закроет «назад» — лист раздела, сам раздел или ничего (тогда — программу)
     function backKind() {
-        return wifiPage.sheetMode !== "" || btPage.sheetMode !== "" ? "sheet" : section !== "" ? "page" : ""
+        return wifiPage.sheetMode !== "" || btPage.sheetMode !== "" || lockPage.flow !== "" ? "sheet"
+             : section !== "" ? "page" : ""
     }
     function backBegin() { secAx.dragBegin() }
     function backMove(dx) { secAx.dragMove(-dx) }
@@ -50,7 +52,7 @@ Item {
     }
 
     function back() {
-        if (wifiPage.back() || btPage.back())
+        if (wifiPage.back() || btPage.back() || lockPage.back())
             return true
         if (section === "")
             return false
@@ -165,6 +167,17 @@ Item {
                     value: !naomiStream.enabled ? "стол выключен" : live.length ? live.map(s => s.title).join(" · ") : "ждёт экран"
                     lit: naomiStream.enabled && live.length > 0
                     onOpened: root.section = "screens"
+                }
+            }
+            Column {   // экран блокировки: PIN-код (LockPage)
+                width: parent.width
+                spacing: 4
+                Caps { text: "защита"; color: Theme.amber; font.pixelSize: 10 }
+                NavRow {
+                    key: "блокировка"
+                    value: root.lock && root.lock.hasPin ? "свайп и pin" : "свайп"
+                    lit: root.lock !== null && root.lock.hasPin
+                    onOpened: root.section = "lock"
                 }
             }
             Column {
@@ -282,6 +295,18 @@ Item {
         visible: secAx.newAlpha > 0 && root.shown === "screens"
         active: root.open && root.section === "screens"
         inUse: root.shown === "screens"
+        onBackRequested: root.back()
+    }
+    LockPage {
+        id: lockPage
+        width: parent.width
+        height: parent.height
+        x: secAx.newDelta
+        opacity: secAx.newAlpha
+        visible: secAx.newAlpha > 0 && root.shown === "lock"
+        active: root.open && root.section === "lock"
+        inUse: root.shown === "lock"
+        lock: root.lock
         onBackRequested: root.back()
     }
 }
