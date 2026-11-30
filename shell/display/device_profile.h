@@ -82,6 +82,10 @@ inline QSize encoderMax()
 // HEVC по просьбе зрителя (Want codec): «0» — только H.264, кто бы что ни просил (Hello скажет зрителю, что идёт).
 // У spes HEVC 1080p60 сжимается за ~35 мс против ~16 у H.264 (Venus SM6225; 30.11.2026) — на ~19 мс дольше каждый кадр
 inline bool encoderHevc() { return value("NAOMI_DEV_HEVC", "1") != QLatin1String("0"); }
+// цель битрейта, пока главный зритель смотрит по Wi-Fi, кбит/с; 0 — та же, что по кабелю (у Pixel 5 так и было).
+// У spes Wi-Fi до компьютера — ~50 Мбит/с TCP: окно тащат на столе 1080p — поток 38 Мбит/с при цели 60, и картинка
+// по Wi-Fi отстаёт на 0,6–1,5 с; цель 20 — 22 Мбит/с, связь 23 мс (30.11.2026)
+inline int wifiBitrateKbps() { return qMax(0, value("NAOMI_DEV_WIFI_KBPS", "0").toInt()); }
 
 // пол частоты ядер в режиме стола, «policyN:кГц» (ступени scaling_available_frequencies); "" — не трогать
 inline QList<QPair<QString, QString>> cpuFloors()

@@ -547,6 +547,7 @@ public:
         : m_service(service), m_s(std::move(shared))
     {
         m_bitrate = envInt("NAOMI_STREAM_KBPS", 60000) * 1000;
+        m_wifiBitrate = envInt("NAOMI_STREAM_WIFI_KBPS", naomi::device::wifiBitrateKbps()) * 1000;
         m_maxQp = envInt("NAOMI_STREAM_MAXQP", 22);
         // NAOMI_STREAM_CTRL="0xID=число,…" — добавочные настройки кодера (разведка качества, как --ctrl у
         // naomi-venc-bench): ставятся после своих, их и перекрывают
@@ -732,6 +733,10 @@ private:
     std::string m_shown;                         // последний Show (JSON): сменился — всем
     QByteArray m_screensPosted;                  // что знает интерфейс (postScreens)
     int m_bitrate = 60'000'000;
+    int m_wifiBitrate = 0;                       // цель, пока главный зритель смотрит по Wi-Fi; 0 — та же
+    int m_encBitrate = 0;                        // цель идущего кодера
+    int wantedBitrate();
+    void applyBitrate();
     int m_maxQp = 22;
     // общее из просьб зрителей (applyWants): HEVC — если просит хоть один; частота стола — главного
     bool m_hevc = false;
@@ -831,6 +836,7 @@ void StreamService::Worker::run()
                 p.iface = p.lookup.get();
                 p.route = routeOf(p.iface);
             }
+        applyBitrate();
         // план экранов сменился (поток интерфейса): кому сеанс, кому тихо; обои заставки сменились — кто рисует её сам
         {
             std::unique_lock lock(m_s->m);
@@ -2264,7 +2270,7 @@ void StreamService::Worker::startEncoder()
     // Цель битрейта — та же при любой названной частоте: размер кадра у этого кодера идёт за целью, а не за целью на
     // кадр (замер 20 ноября 2026, окно тащат 40 с: 75 к/с и 60 Мбит/с — кадр 26 КБ, как при названных 120; цель
     // 37,5 — 17–18 КБ: кодер сжимал сильнее). Больше цель — крупнее кадр и дольше путь по кабелю (15 ноября 2026)
-    st.bitrate = m_bitrate;
+    st.bitrate = m_encBitrate = wantedBitrate();
     st.maxQp = m_maxQp;
     st.extra = m_extra;
     bool ok = m_enc.open(st);
@@ -2291,6 +2297,36 @@ void StreamService::Worker::startEncoder()
     qCInfo(lcStream, "кодер запущен: %s %dx%d, %d к/с, скорость работы %d, цель %.1f Мбит/с", st.hevc ? "HEVC" : "H.264",
             st.width, st.height, st.fps, st.operatingRate, st.bitrate / 1e6);
     post([svc = m_service] { svc->requestFrame(); });
+}
+
+// Цель битрейта — по пути главного зрителя: по Wi-Fi — своя (профиль, NAOMI_DEV_WIFI_KBPS), если задана, иначе та же.
+// Wi-Fi телефона бывает уже потока: у spes ~50 Мбит/с TCP до компьютера, а окно тащат на столе 1080p — 38 Мбит/с при
+// цели 60, очередь у телефона, и картинка отстаёт на 0,6–1,5 с (30.11.2026). Запасные пути сами сбрасывают кадры,
+// когда не успевают; здесь — основной
+int StreamService::Worker::wantedBitrate()
+{
+    const Viewer *m = mainViewer();
+    const long a = m ? indexOf(m->activeFd) : -1;
+    const bool wifi = a >= 0 && m_paths[size_t(a)].route == stream::RouteWifi;
+    return wifi && m_wifiBitrate > 0 ? std::min(m_bitrate, m_wifiBitrate) : m_bitrate;
+}
+
+// Путь главного сменился — цель кодеру на ходу, без перезапуска (V4L2_CID_MPEG_VIDEO_BITRATE). Кодер подстраивает
+// размер кадров за несколько секунд (VBR), опорного не нужно
+void StreamService::Worker::applyBitrate()
+{
+    if (!m_encoding)
+        return;
+    const int want = wantedBitrate();
+    if (want == m_encBitrate)
+        return;
+    if (m_enc.setBitrate(want)) {
+        qCInfo(lcStream, "цель кодера: %.1f Мбит/с (было %.1f) — основной путь %s", want / 1e6, m_encBitrate / 1e6,
+               want < m_bitrate ? "Wi-Fi" : "не Wi-Fi");
+        m_encBitrate = want;
+    } else {
+        m_encBitrate = want;   // драйвер не взял — не повторять каждый круг (ошибку setControl уже написал)
+    }
 }
 
 // Зрителей не осталось: кодер и кадры — прочь
