@@ -357,6 +357,7 @@ Item {
     Item {
     id: world
     anchors.fill: parent
+    enabled: !quick.shown          // под открытой шторкой касания не доходят
     readonly property real r: root.locked ? lockScreen.reveal : 1
     visible: r > 0
     opacity: Math.max(0, Math.min(1, (r - 0.05) / 0.55))
@@ -500,7 +501,7 @@ Item {
         id: lockScreen
         anchors.fill: parent
         visible: root.locked && quick.contentAlpha > 0
-        enabled: root.locked
+        enabled: root.locked && !quick.shown
         lock: lockConf
         now: root.now
         shiftX: aod.shiftX; shiftY: aod.shiftY   // (в AOD — против выгорания)
@@ -513,7 +514,7 @@ Item {
     Item {
         anchors.bottom: parent.bottom
         width: parent.width; height: 30
-        visible: root.app !== ""
+        visible: root.app !== "" && !quick.shown
         Rectangle {
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom; anchors.bottomMargin: 9
@@ -551,7 +552,7 @@ Item {
     Item {
         y: Theme.statusBarHeight
         width: 30; height: parent.height - Theme.statusBarHeight - 30
-        visible: root.app !== "" && !root.appOwnsBack
+        visible: root.app !== "" && !root.appOwnsBack && !quick.shown
         DragHandler {
             target: null
             yAxis.enabled: false
@@ -584,7 +585,7 @@ Item {
         }
     }
 
-    // шторка: от строки состояния вниз (переход и решение, куда, — в QuickSettings)
+    // шторка: от верха экрана вниз — от правой половины плитки, от левой уведомления (QuickSettings)
     Item {
         width: parent.width; height: Theme.statusBarHeight + 12
         enabled: root.shadeAllowed
@@ -592,7 +593,10 @@ Item {
             target: null
             xAxis.enabled: false
             property real vy: 0
-            onActiveChanged: active ? quick.dragBegin(centroid.scenePosition.y) : quick.dragEnd(vy)
+            // жест подхватил палец — не отдавать (DragHandler со своими свойствами для Qt «другого типа», и любой
+            // такой под пальцем — блокировки, страницы — иначе забирал касание в первом же кадре)
+            grabPermissions: PointerHandler.CanTakeOverFromItems | PointerHandler.CanTakeOverFromHandlersOfDifferentType
+            onActiveChanged: active ? quick.dragBegin(centroid.scenePosition.y, centroid.scenePosition.x) : quick.dragEnd(vy)
             onTranslationChanged: if (active) { vy = centroid.velocity.y; quick.dragMove(centroid.scenePosition.y) }
         }
     }
@@ -608,7 +612,12 @@ Item {
         id: quick
         anchors.fill: parent
         hudOn: root.hudOn
+        now: root.now
         onHudToggled: root.hudOn = !root.hudOn
+        onSettingsRequested: {
+            quick.close()
+            root.whenUnlocked(() => root.openApp("settings"))
+        }
         onWifiRequested: {
             quick.close()
             root.whenUnlocked(() => root.openApp("settings", "wifi"))
@@ -645,7 +654,7 @@ Item {
         screen: root.projectAod
         // на экране блокировка в покое, ничего поверх: AOD — на месте; иначе — через чёрный, под ним — на главный и
         // блокировка
-        homeUnder: root.locked && !lockScreen.busy && lockScreen.p === 0 && quick.contentAlpha >= 1
+        homeUnder: root.locked && !lockScreen.busy && lockScreen.p === 0 && !quick.shown
         deep: naomiPower.deep
         now: root.now
         onCovered: { root.goHome(); root.lock() }

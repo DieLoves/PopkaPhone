@@ -11,3 +11,5 @@ KeyboardPanel 1.0 KeyboardPanel.qml
 Spring 1.0 Spring.qml
 Spinner 1.0 Spinner.qml
 MorphIcon 1.0 MorphIcon.qml
+M3Slider 1.0 M3Slider.qml
+BatteryPill 1.0 BatteryPill.qml
