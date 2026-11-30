@@ -1,5 +1,5 @@
 // Окно браузера на столе (docs/WEB.md; webframe_* в bcdesk.c). Страница — окно программы naomi-web (клиент Wayland),
-// она рисует в пикселях кадра стола (1,5 на точку) — показываем её буфер 1:1, уменьшенным в 1,5 раза; размер просим
+// она рисует в пикселях кадра стола (масштаб стола на точку) — показываем её буфер 1:1 с кадром; размер просим
 // «полным экраном» нужного размера (как bcdesk у Chromium с --kiosk). Над страницей — своя полоса 40: звезда
 // «Избранного», вкладки и «+» (WebStrip), загрузки, «в панель» и крестик (сворачивает; с Shift — закрыть браузер).
 // Полоса и страница — одно целое: углы «непрерывные», верхние — у полосы, нижние — у страницы, рамка .16 поверх.
@@ -31,7 +31,10 @@ Item {
     signal starClicked(real x, real y)    // где звезда — в координатах стола (список «Избранного» под ней)
     signal downloadActivated(var info)
 
-    readonly property real k: 1.5         // пикселей кадра в точке стола
+    // пикселей кадра в точке стола. Браузер запущен с тем же масштабом (QT_SCALE_FACTOR, Desktop.qml: сменился —
+    // перезапуск), так страница в своих точках — точка в точку со столом. Было 1,5 всегда: при столе 1,0 (Mirror
+    // NAOMI_MIRROR_DESK …@1) страница выходила в 1,5 раза мельче и рисовалась в 2,25 раза больше пикселей, чем видно
+    readonly property real k: naomiDesk.scale > 0 ? naomiDesk.scale : 1.5
     readonly property bool fullscreen: naomiWeb.fullscreen
     readonly property bool barShown: !panelMode && !fullscreen
     readonly property real barH: barShown ? DeskStyle.webBarH : 0
