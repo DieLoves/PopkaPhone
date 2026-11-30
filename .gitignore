@@ -18,5 +18,6 @@ mirror/dist/
 mirror/node_modules/
 mirror/package-lock.json
 mirror/home.json
+mirror/adb/
 # приложение планшета: сборка
 tablet/build/

@@ -2,18 +2,21 @@
   "name": "naomiphone-mirror",
   "productName": "NaomiPhone Mirror",
   "version": "0.1.0",
-  "description": "Экран НаомиФона в окне на Mac или Linux: видео с телефона, мышь, трекпад и клавиатура — ему",
+  "description": "Экран НаомиФона в окне на Windows, Mac или Linux: видео с телефона, мышь, трекпад и клавиатура — ему",
   "main": "main.js",
   "private": true,
   "scripts": {
     "start": "electron .",
-    "build": "./build.sh"
+    "build": "./build.sh",
+    "build:win": "node build-win.js"
   },
   "devDependencies": {
     "@electron/packager": "^20.3.0",
-    "electron": "^45.2.3"
+    "electron": "^45.2.3",
+    "electron-builder": "^26.18.0"
   },
   "dependencies": {
     "ssh2": "^1.17.0"
-  }
+  },
+  "author": "DieLoves"
 }

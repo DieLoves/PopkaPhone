@@ -67,7 +67,7 @@ const PORT = 8478;
 const T = { HELLO: 1, VIDEO: 2, PONG: 3, ROUTE: 4, AUDIO: 8, SWITCH: 9, PING: 10, TOUCH: 11, SCROLL: 12, KEY: 13, KEYFRAME: 14,
   NAV: 15, VIEWER: 16, MODE: 17, POINTER: 18, JOIN: 19, USE: 20, INPUT: 21, DESKSIZE: 22, WANT: 23, AWAY: 27,
   REVEAL: 28, AWAYSHOWN: 29, WAKE: 30, SCREEN: 32, CURSOR: 34, SCREENS: 38, SHOW: 39, CURSORAT: 40, WALLPAPER: 41,
-  LAYOUT: 36, LEASE: 47, LOCK: 48, CLIP: 49 };
+  ADDRESS: 7, LAYOUT: 36, LEASE: 47, LOCK: 48, CLIP: 49 };
 const CLIP_MAX = 256 * 1024;   // буфер обмена (Clip) — не больше (stream_protocol.h, kClipMax)
 // форма курсора стола (Cursor, stream_protocol.h CursorShape) — системным курсором macOS: края окон, текст, ссылки
 const CURSOR_CSS = ['default', 'pointer', 'text', 'ew-resize', 'ns-resize', 'nwse-resize', 'nesw-resize', 'move',
@@ -322,9 +322,14 @@ async function adbCheck() {
 adbCheck();
 setInterval(adbCheck, 2000);
 
+// Адрес телефона в Wi-Fi: его называет сам телефон (Address — после Join и когда сменился; помнится до следующего
+// запуска), у разработчика — ещё private/device.json. Собранное окно (без репозитория) знает его только от телефона:
+// первый раз — по кабелю
+let phoneWifi = (() => { try { return localStorage.getItem('phoneWifi') || null; } catch { return null; } })();
 function wifiHost() {
   if (ONLY_CABLE || ONLY_ADB) return null;
   if (DIRECT.length) return directFor('wi-fi') ? 'direct' : null;
+  if (phoneWifi) return phoneWifi;
   try { return JSON.parse(fs.readFileSync(path.join(ROOT, 'private', 'device.json'), 'utf8')).wifi_ip; } catch { return null; }
 }
 
@@ -811,6 +816,15 @@ function handle(me, type, body) {
       layoutClock();
       setClock(clockOn, 0);
     } catch {}
+  } else if (type === T.ADDRESS) {   // адрес телефона в Wi-Fi (нули — Wi-Fi нет): для запасного пути
+    if (body.length >= 4 && (body[0] || body[1] || body[2] || body[3])) {
+      const ip = `${body[0]}.${body[1]}.${body[2]}.${body[3]}`;
+      if (ip !== phoneWifi) {
+        phoneWifi = ip;
+        try { localStorage.setItem('phoneWifi', ip); } catch {}
+        console.log(`телефон в Wi-Fi: ${ip}`);
+      }
+    }
   } else if (type === T.CLIP) {   // на столе скопировали текст — в буфер компьютера (копии по другим путям — мимо)
     const text = body.toString('utf8');
     if (text !== clipIn) {
