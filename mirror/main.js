@@ -257,5 +257,67 @@ app.whenReady().then(() => {
     }, 200);
 });
 
+// Окно с диска телефона (спека C10, «Следов на чужом компьютере не оставлять»): запускатель (mirror/disc/Launcher.cs)
+// копирует его в %LOCALAPPDATA%\NaomiPhone Mirror\app-<версия>, данные — в %APPDATA%\NaomiPhone Mirror (ключ окна,
+// known_hosts, кэши Chromium). Сопряжение «всегда» (pairing.js, ssh/paired.json) — всё остаётся; иначе («только
+// сейчас», «нет», без сопряжения, «забыли» на телефоне) — при выходе обе папки прочь. Себя работающее окно не удалит:
+// снимает метку .complete копии (запустят снова, пока не удалено, — запускатель скопирует заново) и запускает скрытый
+// PowerShell, тот ждёт конца процессов окна и удаляет копию, затем данные, затем пустую папку NaomiPhone Mirror.
+// Новая копия (снова метка) или снова запущенное окно из app-* — не трогает. Окно из репозитория и portable .exe — нет.
+function discCopy() {
+  if (process.platform !== 'win32' || !process.env.LOCALAPPDATA) return null;
+  const dir = path.dirname(process.execPath);
+  const root = path.join(process.env.LOCALAPPDATA, 'NaomiPhone Mirror');
+  return /^app-/i.test(path.basename(dir)) && path.dirname(dir).toLowerCase() === root.toLowerCase()
+    ? { dir, root } : null;
+}
+
+function pairedAlways() {
+  try {
+    const f = path.join(app.getPath('userData'), 'ssh', 'paired.json');
+    return JSON.parse(fs.readFileSync(f, 'utf8')).access === 'always';
+  } catch { return false; }
+}
+
+function leaveNoTrace() {
+  const copy = discCopy();
+  if (!copy || pairedAlways()) return;
+  try { fs.unlinkSync(path.join(copy.dir, '.complete')); } catch {}
+  const q = (s) => `'${String(s).replace(/'/g, "''")}'`;
+  const script = `
+$ErrorActionPreference = 'SilentlyContinue'
+$app = ${q(copy.dir)}; $root = ${q(copy.root)}; $data = ${q(app.getPath('userData'))}
+function Mine($dir) { @(Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($dir + '\\', 'OrdinalIgnoreCase') }) }
+Wait-Process -Id ${process.pid} -Timeout 60
+for ($i = 0; $i -lt 30 -and (Mine $app).Count; $i++) { Start-Sleep -Milliseconds 500 }
+function Gone($p) {
+  for ($i = 0; $i -lt 20; $i++) {
+    if ((Mine $root).Count -or (Test-Path -LiteralPath (Join-Path $app '.complete'))) { return $false }
+    Remove-Item -LiteralPath $p -Recurse -Force
+    if (-not (Test-Path -LiteralPath $p)) { return $true }
+    Start-Sleep -Milliseconds 500
+  }
+  $false
+}
+if ((Gone $app) -and (Gone $data) -and -not (Get-ChildItem -LiteralPath $root -Force)) {
+  Remove-Item -LiteralPath $root -Force
+}
+`;
+  // Через cmd «start»: PowerShell, запущенный прямо с detached (DETACHED_PROCESS — без консоли), не стартует вовсе, а
+  // без detached Node кладёт его в своё задание Windows, и он умирает с окном (проверено 01.12). start даёт ему свою
+  // консоль — свёрнутую, PowerShell сразу её прячет; длина строки — до 8191 (у cmd), текст команды ~2,5 тыс.
+  try {
+    require('child_process').spawn('cmd.exe', ['/d', '/c', 'start', '""', '/min', 'powershell.exe', '-NoProfile',
+      '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden',
+      '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
+    // текущая папка — не своя: запускатель ставит окну папку копии, а занятую так папку Windows не удаляет
+    { detached: true, stdio: 'ignore', windowsHide: true, cwd: process.env.SystemRoot || require('os').tmpdir() })
+      .unref();
+  } catch (e) { console.log('не удалить копию окна:', e.message); }
+}
+
 app.on('window-all-closed', () => app.quit());
-app.on('will-quit', () => awdl.set(true, true));
+app.on('will-quit', () => {
+  awdl.set(true, true);
+  if (single) leaveNoTrace();   // второй запуск (окно уже открыто) — не трогать
+});
