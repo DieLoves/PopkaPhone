@@ -9,6 +9,7 @@
 #include "stream_protocol.h"
 #include "stream_screen.h"
 #include "venus_encoder.h"
+#include "device_profile.h"
 
 #include <QDBusConnection>
 #include <QDBusMessage>
@@ -2127,13 +2128,25 @@ void StreamService::Worker::stopEncoding()
 void StreamService::Worker::resizeDesktop(int logicalWidth, int logicalHeight, int scaleMilli)
 {
     const int w = std::clamp(logicalWidth / 4 * 4, 1024, 2048), h = std::clamp(logicalHeight / 4 * 4, 720, 1280);
-    const int milli = std::clamp(scaleMilli, 1000, 2000);
-    const double scale = milli / 1000.0;
-    const int fw = int(std::lround(w * scale / 2)) * 2, fh = int(std::lround(h * scale / 2)) * 2;   // как у стола
-    if (fw > 2560 || fh > 1600) {
-        qCWarning(lcStream, "стол %dx%d при масштабе %.2f — кадр %dx%d больше 2560x1600: не беру", w, h, scale, fw, fh);
-        return;
+    // кадр больше, чем берёт кодер (профиль устройства, NAOMI_DEV_ENC_MAX), — тот же стол мельче: масштаб меньше, форма
+    // окна зрителя та же (у spes окно 1280 × 748 точек при 1,5 — кадр 1920 × 1122, кодер его не берёт; при 1,454 —
+    // 1862 × 1088)
+    const QSize max = naomi::device::encoderMax();
+    int milli = std::clamp(scaleMilli, 1000, 2000);
+    const auto frame = [&](int m, int points) { return int(std::lround(points * (m / 1000.0) / 2)) * 2; };   // как у стола
+    if (frame(milli, w) > max.width() || frame(milli, h) > max.height()) {
+        milli = std::min({milli, max.width() * 1000 / w, max.height() * 1000 / h});
+        while (milli >= 1000 && (frame(milli, w) > max.width() || frame(milli, h) > max.height()))
+            --milli;
+        if (milli < 1000) {
+            qCWarning(lcStream, "стол %dx%d — кадр больше %dx%d и при масштабе 1: не беру", w, h, max.width(), max.height());
+            return;
+        }
+        qCInfo(lcStream, "стол %dx%d: кадр при масштабе %.2f больше %dx%d (кодер) — масштаб %.3f", w, h, scaleMilli / 1000.0,
+               max.width(), max.height(), milli / 1000.0);
     }
+    const double scale = milli / 1000.0;
+    const int fw = frame(milli, w), fh = frame(milli, h);
     int source;
     {
         std::lock_guard lock(m_s->m);

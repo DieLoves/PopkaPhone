@@ -25,3 +25,5 @@ add_library(naomi-stream-service STATIC
 # звук — libpulse системы по имени файла (заголовков нет, audio_capture.h)
 target_link_libraries(naomi-stream-service PUBLIC naomi-stream Qt6::Gui Qt6::GuiPrivate Qt6::Quick Qt6::DBus
                       Qt6::WaylandCompositor Qt6::WaylandCompositorPrivate -l:libpulse.so.0)
+# профиль устройства (device_profile.h: предел кадра кодера) — общий с оболочкой, в display
+target_include_directories(naomi-stream-service PRIVATE ${CMAKE_SOURCE_DIR}/display)

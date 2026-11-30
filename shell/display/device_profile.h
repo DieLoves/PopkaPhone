@@ -10,6 +10,7 @@
 #include <QByteArray>
 #include <QList>
 #include <QPair>
+#include <QSize>
 #include <QString>
 #include <QStringList>
 #include <QtGlobal>
@@ -68,6 +69,17 @@ inline int gpuFastLevel()
     const int v = value("NAOMI_DEV_GPU_FAST", "1").toInt(&ok);
     return ok && v >= 0 ? v : 1;
 }
+// наибольший кадр, который берёт видеокодер, «ШxВ» (кадр стола — альбомный: ширина ≤ Ш, высота ≤ В). У Pixel 5 стол
+// для приставки шёл кадром 2400 × 1348, предел — 2560 × 1600; у spes (Venus SM6225) — 1920 × 1088: кадр 1920 × 1122
+// кодер не принял (S_FMT — ENOTSUPP, 524; 30.11.2026)
+inline QSize encoderMax()
+{
+    const QStringList wh = value("NAOMI_DEV_ENC_MAX", "2560x1600").split(QLatin1Char('x'));
+    bool okW = false, okH = false;
+    const int w = wh.value(0).toInt(&okW), h = wh.value(1).toInt(&okH);
+    return okW && okH && w >= 1024 && h >= 720 ? QSize(w, h) : QSize(2560, 1600);
+}
+
 // пол частоты ядер в режиме стола, «policyN:кГц» (ступени scaling_available_frequencies); "" — не трогать
 inline QList<QPair<QString, QString>> cpuFloors()
 {
