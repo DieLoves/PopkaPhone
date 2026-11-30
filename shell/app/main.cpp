@@ -46,6 +46,7 @@
 #include "term_view.h"
 #include "shell_compositor.h"
 #include "web_link.h"
+#include "mirror_pairing.h"
 
 #include <QDBusConnection>
 #include <QDBusMessage>
@@ -108,6 +109,12 @@ int main(int argc, char **argv)
     FilesService files;            // «Файлы» рабочего стола (docs/FILES.md)
     PreviewService preview;        // «Просмотр» стола: фото и видео (docs/DESKTOP.md, «Просмотр»)
     WebLink web;                   // связь стола с «Браузером» (docs/WEB.md)
+    MirrorPairing pairing;         // сопряжение окна Mirror: «пустить компьютер?» (mirror_pairing.h)
+    QObject::connect(&streamService, &StreamService::mirrorLease, &pairing, &MirrorPairing::lease);
+    QObject::connect(&pairing, &MirrorPairing::requestChanged, &power, [&pairing, &power] {
+        if (!pairing.request().isEmpty())
+            power.wake();   // запрос на экране: погасший телефон его бы не показал
+    });
     TermLink term;                 // «Терминал» стола: вкладки и служба naomi-term (docs/TERMINAL.md)
     ForceQuit force(&apps, &term); // «закрыть принудительно» меню N стола (docs/DESKTOP.md)
     qmlRegisterType<FilesModel>("Naomi.Files", 1, 0, "FilesModel");
@@ -153,6 +160,7 @@ int main(int argc, char **argv)
     ctx->setContextProperty("naomiFiles", &files);
     ctx->setContextProperty("naomiPreview", &preview);
     ctx->setContextProperty("naomiWeb", &web);
+    ctx->setContextProperty("naomiPairing", &pairing);
     ctx->setContextProperty("naomiTerm", &term);
     ctx->setContextProperty("naomiForce", &force);
     ctx->setContextProperty("naomiDensity", density);

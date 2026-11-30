@@ -168,6 +168,38 @@ Item {
                     lit: naomiStream.enabled && live.length > 0
                     onOpened: root.section = "screens"
                 }
+                // компьютеры, пущенные «всегда» (окно Mirror, сопряжение — mirror_pairing.h): «забыть» — доступ убран
+                Repeater {
+                    model: naomiPairing.computers
+                    Item {
+                        width: parent.width
+                        height: 52
+                        Caps {
+                            id: pcKey
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "компьютер"
+                            color: Theme.muted
+                            font.pixelSize: 11
+                        }
+                        Caps {
+                            anchors.left: pcKey.right; anchors.leftMargin: 16
+                            anchors.right: forgetButton.left; anchors.rightMargin: 12
+                            anchors.verticalCenter: parent.verticalCenter
+                            elide: Text.ElideRight
+                            text: modelData.name + " · всегда"
+                            color: Theme.amber
+                            font.pixelSize: 10
+                        }
+                        NButton {
+                            id: forgetButton
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "забыть"
+                            onClicked: naomiPairing.forget(modelData.fingerprint)
+                        }
+                        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.surfaceHigh }
+                    }
+                }
             }
             Column {   // экран блокировки: PIN-код (LockPage)
                 width: parent.width

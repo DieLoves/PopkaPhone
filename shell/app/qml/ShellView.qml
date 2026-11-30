@@ -632,6 +632,12 @@ Item {
         }
     }
 
+    // «Пустить компьютер?» — окно Mirror просит доступ (сопряжение; экран для него включает main.cpp)
+    PairSheet {
+        anchors.fill: parent
+        locked: root.locked
+    }
+
     // кнопки громкости (ловит naomiPower до программ) → служба звука; громкость поверх всего
     Connections {
         target: naomiPower

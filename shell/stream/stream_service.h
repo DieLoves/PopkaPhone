@@ -155,6 +155,7 @@ signals:
     void trackpadChanged();
     void padTouchChanged();
     void padAction(int action);   // смахивание трекпада зрителя: 1 — меню N (сообщение PadAction)
+    void mirrorLease(bool renew, const QString &fingerprint);   // окно Mirror: временный доступ (Lease, сопряжение)
     void screenChanged();
     void monitorChanged();
     void layoutChanged();

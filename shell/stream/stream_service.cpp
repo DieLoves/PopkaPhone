@@ -2847,6 +2847,14 @@ void StreamService::Worker::handle(size_t i, uint8_t type, const uint8_t *p, siz
             post([svc = m_service, action] { emit svc->padAction(action); });
         }
         break;
+    case stream::Lease:   // окно Mirror продлевает временный доступ или закрылось (сопряжение, mirror_pairing.h)
+        if (n >= 2) {
+            const bool renew = p[0] != 0;
+            const QString fingerprint = QString::fromLatin1(reinterpret_cast<const char *>(p + 1),
+                                                            qsizetype(std::min<size_t>(n - 1, 64)));
+            post([svc = m_service, renew, fingerprint] { emit svc->mirrorLease(renew, fingerprint); });
+        }
+        break;
     case stream::Layout:   // раскладка клавиатуры зрителя: при подключении и когда сменилась
         if (n >= 1) {
             const QString layout = p[0] ? QStringLiteral("RU") : QStringLiteral("EN");

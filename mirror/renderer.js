@@ -46,6 +46,11 @@ const DEVICE = (() => {
   }
   return TARGETS[name] ? name : 'redfin';
 })();
+// Чем входить по SSH: ключ разработчика (private/ssh) — как раньше; нет его (собранное приложение) или
+// NAOMI_MIRROR_PAIR=1 — свой ключ окна и сопряжение с телефоном (pairing.js, спека B6)
+const { sshBin } = require('./pairing');
+const pairing = require('./pairing').createPairing({ userData: ipcRenderer.sendSync('user-data'), dev: {
+  key: path.join(SSH_DIR, TARGETS[DEVICE].key), knownHosts: path.join(SSH_DIR, 'known_hosts'), alias: TARGETS[DEVICE].alias } });
 const IS_MAC = os.platform() === 'darwin', IS_WIN = os.platform() === 'win32';
 // NAOMI_MIRROR_DIRECT=хост:порт[,хост:порт] — прямо по TCP, без SSH: первый адрес — «кабель», второй — «Wi-Fi».
 // Для симулятора телефона (tools/mirror-sim) и разработки; к настоящему телефону — только через SSH
@@ -60,7 +65,8 @@ const WANT_AUDIO = process.env.NAOMI_MIRROR_AUDIO ? process.env.NAOMI_MIRROR_AUD
 const PORT = 8478;
 const T = { HELLO: 1, VIDEO: 2, PONG: 3, ROUTE: 4, AUDIO: 8, SWITCH: 9, PING: 10, TOUCH: 11, SCROLL: 12, KEY: 13, KEYFRAME: 14,
   NAV: 15, VIEWER: 16, MODE: 17, POINTER: 18, JOIN: 19, USE: 20, INPUT: 21, DESKSIZE: 22, WANT: 23, AWAY: 27,
-  REVEAL: 28, AWAYSHOWN: 29, WAKE: 30, SCREEN: 32, CURSOR: 34, SCREENS: 38, SHOW: 39, CURSORAT: 40, WALLPAPER: 41 };
+  REVEAL: 28, AWAYSHOWN: 29, WAKE: 30, SCREEN: 32, CURSOR: 34, SCREENS: 38, SHOW: 39, CURSORAT: 40, WALLPAPER: 41,
+  LEASE: 47 };
 // форма курсора стола (Cursor, stream_protocol.h CursorShape) — системным курсором macOS: края окон, текст, ссылки
 const CURSOR_CSS = ['default', 'pointer', 'text', 'ew-resize', 'ns-resize', 'nwse-resize', 'nesw-resize', 'move',
   'grabbing', 'progress', 'not-allowed', 'crosshair', 'none'];
@@ -258,7 +264,7 @@ const ONLY_WIFI = process.env.NAOMI_MIRROR_VIA === 'wifi';   // только п�
 const ONLY_CABLE = process.env.NAOMI_MIRROR_VIA === 'cable'; // только по кабелю: запасного пути по Wi-Fi нет (замеры кабеля)
 const paths = new Map();                 // 'кабель' | 'adb' | 'wi-fi' → подключение (процесс ssh или сокет)
 let active = null;                       // путь видео и ввода
-const retryAt = { 'кабель': 0, 'adb': 0, 'wi-fi': 0 };
+const retryAt = { 'кабель': 0, 'adb': 0, 'wi-fi': 0, pair: 0 };
 const RANK = { 'кабель': 0, 'adb': 1, 'wi-fi': 2 };   // чем лучше путь: видео — по лучшему живому
 let probing = false;
 let off = false;                         // телефон сказал: трансляция выключена (Switch 0) — ждём на одном тихом пути
@@ -336,11 +342,14 @@ function open(way, use) {
   if (!host) return;
   const quiet = off;   // тихий путь: SSH проверяет связь раз в 30 с, а не раз в 2 с — Wi-Fi телефона не будится зря
   const d = adb ? { host, port: adbPort } : directFor(way);
-  const me = d ? directPath(d) : spawn('ssh', [
-    '-i', path.join(SSH_DIR, TARGETS[DEVICE].key),
+  const auth = d ? null : pairing.auth();
+  if (!d && !auth) return;   // компьютер ещё не пущен — сначала сопряжение (keepRoute)
+  const me = d ? directPath(d) : spawn(sshBin('ssh'), [
+    '-i', auth.key,
     '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=4',
     '-o', `ServerAliveInterval=${quiet ? PARKED_PING_MS / 1000 : 2}`, '-o', 'ServerAliveCountMax=3',
-    '-o', `UserKnownHostsFile=${path.join(SSH_DIR, 'known_hosts')}`, '-o', `HostKeyAlias=${TARGETS[DEVICE].alias}`,
+    // в кавычках и с /: ssh делит значение по пробелам, а папка данных приложения — «NaomiPhone Mirror»
+    '-o', `UserKnownHostsFile="${auth.knownHosts.replace(/\\/g, '/')}"`, '-o', `HostKeyAlias=${auth.alias}`,
     '-W', `127.0.0.1:${PORT}`, `phablet@${host}`,
   ]);
   Object.assign(me, { way, inbuf: Buffer.alloc(0), lastData: 0, ready: false, route: 0, rtt: 0, quiet, opened: Date.now() });
@@ -351,9 +360,17 @@ function open(way, use) {
     me.ready = true;
     onData(me, d);
   });
-  me.stderr.on('data', (d) => console.warn(`ssh (${way}):`, d.toString().trim()));
+  me.stderr.on('data', (d) => {
+    const text = d.toString().trim();
+    if (/Permission denied/.test(text)) me.denied = true;
+    console.warn(`ssh (${way}):`, text);
+  });
   me.on('exit', () => {
     if (paths.get(way) === me) paths.delete(way);
+    if (me.denied && !me.ready && !pairing.dev) {   // телефон этот ключ больше не пускает (забыли, истёк) — спросить снова
+      console.log('сопряжение: телефон не пускает этот компьютер — спрошу снова');
+      pairing.lost();
+    }
     if (adb && !me.ready && adbPort === d.port) adbPort = 0;   // проброса нет (сервер adb перезапускался) — взять заново
     if (!me.dropped) retryAt[way] = Date.now() + 1500;   // закрыли сами (Switch) — заново сразу
     if (active === me) {
@@ -494,6 +511,7 @@ async function keepRoute() {
   else if (!lostSince) lostSince = now;
   else if (now - lostSince > 1500 && !wallOn) splash(true, 500, 180);
   if (!paths.size) {
+    if (!DIRECT.length && !pairing.auth()) return pairStep(now, link);   // компьютер ещё не пущен
     status(shown ? 'нет связи — переподключаюсь' : 'подключаюсь…');
     if (probing) return;
     if (link && now >= retryAt['кабель']) {
@@ -532,6 +550,45 @@ async function keepRoute() {
     if (any) use(any);
   }
 }
+// Сопряжение (pairing.js, спека B6): входить по SSH нечем — спросить телефон по кабелю; код сверки — карточкой посреди
+// окна, такой же — на телефоне. Без кабеля — только путь ADB (ему SSH не нужен) или просьба соединить кабелем
+let pairingNow = false;
+async function pairStep(now, link) {
+  if (pairingNow) return;
+  if (pairing.refused) {
+    status(pairing.refused === 'denied' ? 'телефон не пустил этот компьютер · Ctrl+Alt+R — спросить снова'
+      : 'на телефоне не ответили · Ctrl+Alt+R — спросить снова');
+    return;
+  }
+  if (!link) {
+    if (adbPort && now >= retryAt.adb) return open('adb', true);
+    status('первое подключение — по кабелю: соедините телефон с компьютером');
+    return;
+  }
+  if (now < retryAt.pair) return;
+  pairingNow = true;
+  status('спрашиваю телефон…');
+  const r = await pairing.pair(CABLE, (code) => {
+    document.querySelector('#pair .code').textContent = code;
+    document.body.classList.add('pairing');
+    status('');
+  });
+  document.body.classList.remove('pairing');
+  pairingNow = false;
+  console.log(`сопряжение: ${r}`);
+  if (r === 'busy' || r === 'nolink') retryAt.pair = Date.now() + 3000;
+}
+
+// «только сейчас»: пока окно открыто — продлевать доступ на телефоне (там он на 10 мин), закрыли — «забыть» сразу
+function sendLease(renew) {
+  send(T.LEASE, Buffer.concat([Buffer.from([renew ? 1 : 0]), Buffer.from(pairing.fingerprint(), 'latin1')]));
+}
+setInterval(() => { if (pairing.once) sendLease(true); }, 120000);
+ipcRenderer.on('bye', () => {
+  if (pairing.once) sendLease(false);
+  setTimeout(() => ipcRenderer.send('bye-done'), 100);   // слово — в трубы ssh, потом окно закроется
+});
+
 setInterval(keepRoute, 100);
 setInterval(() => paths.forEach((p) => { if (!p.quiet) pingOn(p); }), 100);
 setInterval(() => paths.forEach((p) => { if (p.quiet) pingOn(p); }), PARKED_PING_MS);
@@ -1034,12 +1091,12 @@ const DESK_CMD = {
 
 const shotKeys = new Set();   // ⇧⌥3 / ⇧⌥4, ушедшие столу: их отпускание — тоже клавишей
 
-// Windows и Linux: Ctrl — это Ctrl стола и телефона. Свои сочетания окна — Ctrl+Alt+1 / 2 / I (меню в main.js) и F11;
+// Windows и Linux: Ctrl — это Ctrl стола и телефона. Свои сочетания окна — Ctrl+Alt+1 / 2 / I / R (main.js) и F11;
 // Ctrl+V — текст буфера компьютера (как ⌘V на Mac), Ctrl+↑ / Ctrl+↓ на экране телефона — «домой» / шторка.
 // Остальные Ctrl+… — сочетаниями стола: Ctrl+буква — латинской буквой клавиши при любой раскладке.
 function onKeyPc(e, down) {
-  if (e.ctrlKey && e.altKey && !altGr(e) && ['Digit1', 'Digit2', 'KeyI'].includes(e.code)) {
-    e.preventDefault();   // сочетания окна — их выполняет меню (main.js)
+  if (e.ctrlKey && e.altKey && !altGr(e) && ['Digit1', 'Digit2', 'KeyI', 'KeyR'].includes(e.code)) {
+    e.preventDefault();   // сочетания окна — их выполняет main.js (сюда доходит только отпускание)
     return true;
   }
   if (!e.ctrlKey || e.altKey || altGr(e)) return false;

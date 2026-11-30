@@ -100,6 +100,16 @@ function createWindow() {
     way = v;
     title();
   });
+  // закрывают окно — сперва странице сказать телефону «забыть» временный доступ (сопряжение «только сейчас»,
+  // pairing.js); не ответила за 0,6 с — закрыть всё равно (на телефоне доступ истечёт сам через 10 мин)
+  let bye = false;
+  win.on('close', (e) => {
+    if (bye) return;
+    e.preventDefault();
+    win.webContents.send('bye');
+    setTimeout(() => { bye = true; if (!win.isDestroyed()) win.close(); }, 600);
+  });
+  ipcMain.on('bye-done', () => { bye = true; if (!win.isDestroyed()) win.close(); });
   return win;
 }
 
@@ -156,23 +166,40 @@ app.whenReady().then(() => {
     ]));
   } else {
     // Windows и Linux: полосы меню нет (Alt её не показывает — Alt нужен столу), сочетания окна — Ctrl+Alt+…: Ctrl+буква
-    // и Ctrl+цифра уходят столу. F11 — полный экран (before-input-event: страница его не видит)
+    // и Ctrl+цифра уходят столу. Сочетания и F11 — здесь, до страницы (before-input-event): как сочетания меню они не
+    // срабатывали — на Windows меню берёт только клавиши, которых страница не тронула, а страница гасит все (они —
+    // столу); Ctrl+Alt+R («Переподключить») и вовсе уходил столу. В меню — только подписи (registerAccelerator: false)
+    const keys = {
+      Digit1: () => show('desktop'),
+      Digit2: () => show('phone'),
+      KeyI: () => win.webContents.send('hud'),
+      KeyR: () => win.webContents.reload(),
+      ShiftKeyI: () => win.webContents.toggleDevTools(),
+    };
+    const item = (label, accelerator, code) => ({ label, accelerator, registerAccelerator: false, click: keys[code] });
     Menu.setApplicationMenu(Menu.buildFromTemplate([{
       label: 'Вид',
       submenu: [
-        { label: 'Рабочий стол', accelerator: 'Ctrl+Alt+1', click: () => show('desktop') },
-        { label: 'Экран телефона', accelerator: 'Ctrl+Alt+2', click: () => show('phone') },
-        { label: 'Цифры связи', accelerator: 'Ctrl+Alt+I', click: () => win.webContents.send('hud') },
+        item('Рабочий стол', 'Ctrl+Alt+1', 'Digit1'),
+        item('Экран телефона', 'Ctrl+Alt+2', 'Digit2'),
+        item('Цифры связи', 'Ctrl+Alt+I', 'KeyI'),
         { type: 'separator' },
-        { label: 'Переподключить', accelerator: 'Ctrl+Alt+R', click: () => win.webContents.reload() },
-        { label: 'Инструменты разработчика', accelerator: 'Ctrl+Alt+Shift+I', click: () => win.webContents.toggleDevTools() },
+        item('Переподключить', 'Ctrl+Alt+R', 'KeyR'),
+        item('Инструменты разработчика', 'Ctrl+Alt+Shift+I', 'ShiftKeyI'),
       ],
     }]));
     win.setMenuBarVisibility(false);
     win.webContents.on('before-input-event', (e, input) => {
-      if (input.type === 'keyDown' && input.key === 'F11' && !input.alt && !input.control && !input.shift) {
+      if (input.type !== 'keyDown' || input.meta) return;
+      if (input.key === 'F11' && !input.alt && !input.control && !input.shift) {
         e.preventDefault();
         win.setFullScreen(!win.isFullScreen());
+        return;
+      }
+      const act = input.control && input.alt && keys[(input.shift ? 'Shift' : '') + input.code];
+      if (act && !input.isAutoRepeat) {
+        e.preventDefault();
+        act();
       }
     });
   }

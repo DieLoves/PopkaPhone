@@ -32,6 +32,16 @@
     white-space: pre; pointer-events: none; display: none;
   }
   body.hud #hud { display: block; }
+  /* сопряжение (pairing.js): код сверки — такой же на телефоне */
+  #pair {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 22px 30px; border-radius: 16px;
+    background: rgba(14, 15, 12, .86); border: 1px solid rgba(216, 178, 90, .35); color: #ece9e3; text-align: center;
+    font: 500 11px -apple-system, "Google Sans", sans-serif; letter-spacing: 1.2px; text-transform: uppercase;
+    pointer-events: none; display: none; max-width: 70%;
+  }
+  #pair .code { font: 34px ui-monospace, Menlo, Consolas, monospace; letter-spacing: 4px; margin: 12px 0; text-transform: none; }
+  #pair .note { color: #a9a49a; line-height: 1.6; }
+  body.pairing #pair { display: block; }
 </style>
 </head>
 <body>
@@ -42,6 +52,8 @@
   <path d="M3 2 L3 17.5 L7.3 13.6 L10.1 20 L12.8 18.8 L10 12.6 L15.8 12.6 Z" fill="#111" stroke="#fff" stroke-width="1.3" stroke-linejoin="round"/>
 </svg>
 <div id="status">подключаюсь…</div>
+<div id="pair"><div style="color:#d8b25a">пустить этот компьютер?</div><div class="code"></div>
+  <div class="note">ответьте на телефоне: «только сейчас» — пока открыто это окно, «всегда» — запомнить компьютер</div></div>
 <div id="hud"></div>
 <script src="renderer.js"></script>
 </body>

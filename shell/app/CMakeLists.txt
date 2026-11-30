@@ -28,6 +28,7 @@ add_executable(naomi-shell main.cpp
     desk_probe.cpp desk_probe.h
     sound_equalizer.cpp sound_equalizer.h sound_spectrum.h
     web_link.cpp web_link.h
+    mirror_pairing.cpp mirror_pairing.h
     term_screen.cpp term_screen.h
     term_link.cpp term_link.h
     term_view.cpp term_view.h
