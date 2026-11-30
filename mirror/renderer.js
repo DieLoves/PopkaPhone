@@ -596,13 +596,16 @@ let lastCapture = 0;
 // Куски по 10 мс (Audio: u64 метка, u32 частота, u8 каналы, u8 вид — 1 s16le, 2 float32le, отсчёты вперемешку) —
 // встык друг за другом в WebAudio, с запасом AUDIO_LEAD против неровной связи. Отстали (запас вырос больше
 // AUDIO_MAX — связь замерла, потом куски пачкой) — лишнее выбрасываем: звук не копит задержку. Берём только с
-// основного пути: копии по другим путям — те же куски.
+// основного пути: копии по другим путям — те же куски. Провал — запас кончился посреди звука: кусок встык к
+// прошлому (по меткам телефона), а играть его уже поздно — на слух щелчок или дырка (тишину телефон не шлёт, так что
+// начало звука после тишины — не провал)
 const AUDIO_LEAD = 0.05, AUDIO_MAX = 0.2;
 let audioCtx = null, audioAt = 0, audioLastTs = 0;
 function playAudio(body) {
   if (body.length < 14) return;
   const ts = Number(body.readBigUInt64LE(0)), rate = body.readUInt32LE(8), ch = body[12] || 1, kind = body[13];
   if (ts <= audioLastTs && audioLastTs - ts < 10e6) return;   // копия
+  const joined = audioLastTs && ts - audioLastTs < 15000;   // встык к прошлому куску (10 мс, мкс)
   audioLastTs = ts;
   const bytes = kind === 2 ? 4 : 2, n = Math.floor((body.length - 14) / (bytes * ch));
   if (!n) return;
@@ -618,6 +621,7 @@ function playAudio(body) {
   const now = audioCtx.currentTime;
   if (audioAt < now + 0.005 || audioAt > now + AUDIO_MAX) {
     if (audioAt > now + AUDIO_MAX) stats.audioDrop++;
+    else if (joined && audioAt) stats.audioGap++;
     audioAt = now + AUDIO_LEAD;   // начало, провал или отстали — снова с запасом
   }
   const src = audioCtx.createBufferSource();
@@ -791,7 +795,7 @@ function draw(item) {
 // ---------- цифры (⌘I) ----------
 
 const stats = {
-  frames: 0, skipped: 0, stall: 0, bytes: 0, rtt: 0, audio: 0, audioDrop: 0, series: {},
+  frames: 0, skipped: 0, stall: 0, bytes: 0, rtt: 0, audio: 0, audioDrop: 0, audioGap: 0, series: {},
   add(name, v) { (this.series[name] = this.series[name] || []).push(v); },
 };
 const median = (v) => (v && v.length ? [...v].sort((a, b) => a - b)[Math.floor(v.length / 2)] : NaN);
@@ -812,16 +816,19 @@ setInterval(() => {
     + `распаковка ${f1(median(s.decode))} мс\n`
     + `итого до Mac ${f1(median(s.total))} мс · не показано ${stats.skipped}\n`
     + `кадры по путям (пришло / первыми): ${per}\n`
-    + `кодек ${hello ? hello.codec : '—'} · звук ${WANT_AUDIO ? `${stats.audio} кусков/с${stats.audioDrop ? `, сброшено ${stats.audioDrop}` : ''}` : 'нет'}`
+    + `кодек ${hello ? hello.codec : '—'} · звук ${WANT_AUDIO ? `${stats.audio} кусков/с${stats.audioGap ? `, провалов ${stats.audioGap}` : ''}`
+      + `${stats.audioDrop ? `, сброшено ${stats.audioDrop}` : ''}` : 'нет'}`
     + (awdl ? '\nAWDL Mac включён: провалы связи ~90 мс раз в 0,5 с' : '');
   hudEl.textContent = line;
-  if (stats.frames && document.body.classList.contains('hud')) console.log(line.replace(/\n/g, ' | '));
+  // в журнал — пока идут кадры или звук (стол без движения кадров почти не шлёт, а звук проверяют и так)
+  if ((stats.frames || stats.audio) && document.body.classList.contains('hud')) console.log(line.replace(/\n/g, ' | '));
   stats.frames = 0;
   stats.skipped = 0;
   stats.stall = 0;
   stats.bytes = 0;
   stats.audio = 0;
   stats.audioDrop = 0;
+  stats.audioGap = 0;
   stats.series = {};
   statFrom = performance.now();
 }, 1000);
