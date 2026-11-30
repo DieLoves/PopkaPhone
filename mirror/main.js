@@ -8,6 +8,8 @@
 // ([{wait: мс, event: {...}}], как webContents.sendInputEvent) каждый раз, когда файл меняется, — тот же путь, что
 // у мыши и клавиатуры; ещё — размер окна и полный экран (windowSize, fullscreen: форма стола). NAOMI_MIRROR_TRACE=файл.csv — времена каждого кадра (renderer.js, «Плавность по Wi-Fi»);
 // NAOMI_MIRROR_DUMP=файл.h264 — принятый поток (разбор качества: ffmpeg -debug qp, docs/STREAM.md, «Качество»).
+// NAOMI_MIRROR_MINIMIZED=1 — окно сразу свёрнутым, не уводя фокус: замеры связи и телефона, пока за компьютером
+// работают (показ в свёрнутом окне стоит — «не показано» в HUD растёт, это не потери).
 const { app, BrowserWindow, Menu, clipboard, ipcMain, screen } = require('electron');
 const fs = require('fs');
 const path = require('path');
@@ -67,6 +69,7 @@ function createWindow() {
     width,
     height,
     useContentSize: true,
+    show: !process.env.NAOMI_MIRROR_MINIMIZED,
     minWidth: 180,
     minHeight: 180,
     title: 'NaomiPhone',
@@ -81,6 +84,7 @@ function createWindow() {
     },
   });
   win.loadFile(path.join(__dirname, 'index.html'));
+  if (process.env.NAOMI_MIRROR_MINIMIZED) win.minimize();   // скрытое окно — сразу в панель задач, без фокуса
   // телефон сказал, что теперь идёт (Hello): окно — под него
   // заголовок: что смотрим и по чему идёт (кабель или Wi-Fi — окно переходит само, docs/STREAM.md)
   let shown = 'desktop', way = '';
