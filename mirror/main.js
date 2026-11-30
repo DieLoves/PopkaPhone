@@ -89,7 +89,7 @@ function createWindow() {
   // заголовок: что смотрим и по чему идёт (кабель или Wi-Fi — окно переходит само, docs/STREAM.md)
   let shown = 'desktop', way = '';
   const title = () => win.setTitle(`${shown === 'phone' ? 'NaomiPhone' : 'NaomiPhone — рабочий стол'}`
-    + (way ? ` · ${way === 'кабель' ? 'по кабелю' : 'по Wi-Fi'}` : ''));
+    + (way ? ` · ${way === 'кабель' ? 'по кабелю' : way === 'adb' ? 'через ADB' : 'по Wi-Fi'}` : ''));
   ipcMain.on('fit', (_e, mode) => {
     const { width: w, height: h } = fitSize(mode);
     win.setContentSize(w, h);

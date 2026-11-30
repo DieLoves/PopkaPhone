@@ -8,7 +8,8 @@
 //    экрана, каждый в своё (после провала связи — догоняет, не больше чем на 3 кадра);
 //  • ввод — мышь (на экране телефона — как палец), прокрутка трекпадом — колесо, клавиатура — текст и клавиши;
 //    у экрана телефона Esc — «назад», ⌘↑ — «домой», ⌘↓ — шторка; ⌘V — вставить текст с Mac, ⌘I — цифры.
-//  • NAOMI_MIRROR_VIA=wifi — по Wi-Fi, даже когда есть кабель;
+//  • NAOMI_MIRROR_VIA=wifi — по Wi-Fi, даже когда есть кабель; cable — только кабель; adb — только ADB (третий путь:
+//    нет сети кабеля, а adb видит телефон — `adb forward`, «Путь ADB» ниже);
 //  • экраны (docs/SCREENS.md): окно — один из экранов стола («mac»). Стол на него не выведен или выключен (Switch 0)
 //    — заставка без дока: обои стола и часы, как у приставки, один тихий путь (пинг раз в 30 с), ввод не идёт; щелчок
 //    или клавиша — «стол сюда» (Wake). Вывели (Switch 1) — подключиться заново сразу, заставка тает в картинку;
@@ -255,14 +256,66 @@ function cableUp() {
 const TOKEN = crypto.randomBytes(8);     // билет сеанса: у окна свой
 const ONLY_WIFI = process.env.NAOMI_MIRROR_VIA === 'wifi';   // только по Wi-Fi (кабель тоже подключён)
 const ONLY_CABLE = process.env.NAOMI_MIRROR_VIA === 'cable'; // только по кабелю: запасного пути по Wi-Fi нет (замеры кабеля)
-const paths = new Map();                 // 'кабель' | 'wi-fi' → подключение (процесс ssh)
+const paths = new Map();                 // 'кабель' | 'adb' | 'wi-fi' → подключение (процесс ssh или сокет)
 let active = null;                       // путь видео и ввода
-const retryAt = { 'кабель': 0, 'wi-fi': 0 };
+const retryAt = { 'кабель': 0, 'adb': 0, 'wi-fi': 0 };
+const RANK = { 'кабель': 0, 'adb': 1, 'wi-fi': 2 };   // чем лучше путь: видео — по лучшему живому
 let probing = false;
 let off = false;                         // телефон сказал: трансляция выключена (Switch 0) — ждём на одном тихом пути
 
+// Путь ADB (спека C2: кабель NCM → ADB → Wi-Fi): сети кабеля нет (Windows не подняла NCM, адаптер выключен), а adb
+// видит телефон — `adb forward` на порт трансляции телефона и TCP к своему порту (картинка — внутри USB-соединения adb,
+// вход — ключ adb этого компьютера, разрешённый на телефоне). Есть сеть кабеля — ADB не нужен: тот же провод, кадры
+// шли бы дважды. NAOMI_MIRROR_VIA=adb — только ADB (замеры); NAOMI_MIRROR_ADB — путь к adb, иначе рядом с приложением
+// (mirror/adb), в Android SDK (ANDROID_HOME, ANDROID_SDK_ROOT, место по умолчанию) или в PATH
+const ONLY_ADB = process.env.NAOMI_MIRROR_VIA === 'adb';
+const ADB = (() => {
+  const exe = IS_WIN ? 'adb.exe' : 'adb';
+  const sdks = [process.env.ANDROID_HOME, process.env.ANDROID_SDK_ROOT,
+    IS_WIN ? process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Android', 'Sdk')
+      : path.join(os.homedir(), IS_MAC ? 'Library/Android/sdk' : 'Android/Sdk')];
+  const found = [process.env.NAOMI_MIRROR_ADB, path.join(__dirname, 'adb', exe),
+    ...sdks.filter(Boolean).map((d) => path.join(d, 'platform-tools', exe))]
+    .find((f) => f && fs.existsSync(f));
+  return found || exe;
+})();
+let adbPort = 0, adbBusy = false, adbWarned = false;
+// `adb devices` поднимает сервер adb, если его нет, — на Windows это секунды; прервать запуск — сервер не встанет
+// вовсе (так и было: 5 с, и каждый следующий раз всё сначала)
+const adbRun = (args, timeout = 5000) => new Promise((done) =>
+  execFile(ADB, args, { timeout, windowsHide: true }, (e, out) => done(e ? null : String(out))));
+// раз в 2 с: телефон в `adb devices` («device» — разрешён) и проброс на его порт трансляции — прежний, если есть
+// (adb помнит пробросы, пока жив его сервер: окно, открытое снова, не плодит новых)
+async function adbCheck() {
+  if (adbBusy || DIRECT.length || ONLY_WIFI || ONLY_CABLE) return;
+  adbBusy = true;
+  try {
+    const list = await adbRun(['devices'], 30000);
+    if (list === null) {
+      if (!adbWarned) console.warn(`adb не ответил (${ADB}) — пути ADB пока нет`);
+      adbWarned = true;
+      adbPort = 0;
+      return;
+    }
+    const serial = (list.split('\n').map((l) => l.trim().split(/\s+/)).find((w) => w[1] === 'device') || [])[0];
+    let port = 0;
+    if (serial) {
+      const fw = (await adbRun(['forward', '--list'])) || '';
+      const m = fw.split('\n').map((l) => l.trim().split(/\s+/))
+        .find((w) => w[0] === serial && /^tcp:\d+$/.test(w[1] || '') && w[2] === `tcp:${PORT}`);
+      port = m ? Number(m[1].slice(4)) : Number(((await adbRun(['-s', serial, 'forward', 'tcp:0', `tcp:${PORT}`])) || '').trim()) || 0;
+    }
+    if (port !== adbPort) console.log(port ? `ADB: ${serial}, порт ${port}` : `ADB: ${serial ? `${serial} — проброс не вышел` : 'телефона нет'}`);
+    adbPort = port;
+  } finally {
+    adbBusy = false;
+  }
+}
+adbCheck();
+setInterval(adbCheck, 2000);
+
 function wifiHost() {
-  if (ONLY_CABLE) return null;
+  if (ONLY_CABLE || ONLY_ADB) return null;
   if (DIRECT.length) return directFor('wi-fi') ? 'direct' : null;
   try { return JSON.parse(fs.readFileSync(path.join(ROOT, 'private', 'device.json'), 'utf8')).wifi_ip; } catch { return null; }
 }
@@ -273,10 +326,11 @@ function cableLink() {   // у Mac есть адрес сети кабеля: к
 }
 
 function open(way, use) {
-  const host = way === 'кабель' ? CABLE : wifiHost();
+  const adb = way === 'adb';
+  const host = way === 'кабель' ? CABLE : adb ? (adbPort ? '127.0.0.1' : null) : wifiHost();
   if (!host) return;
   const quiet = off;   // тихий путь: SSH проверяет связь раз в 30 с, а не раз в 2 с — Wi-Fi телефона не будится зря
-  const d = directFor(way);
+  const d = adb ? { host, port: adbPort } : directFor(way);
   const me = d ? directPath(d) : spawn('ssh', [
     '-i', path.join(SSH_DIR, TARGETS[DEVICE].key),
     '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=4',
@@ -295,6 +349,7 @@ function open(way, use) {
   me.stderr.on('data', (d) => console.warn(`ssh (${way}):`, d.toString().trim()));
   me.on('exit', () => {
     if (paths.get(way) === me) paths.delete(way);
+    if (adb && !me.ready && adbPort === d.port) adbPort = 0;   // проброса нет (сервер adb перезапускался) — взять заново
     if (!me.dropped) retryAt[way] = Date.now() + 1500;   // закрыли сами (Switch) — заново сразу
     if (active === me) {
       active = null;
@@ -381,7 +436,7 @@ function setOff(on) {
   paths.forEach((p) => { p.dropped = true; p.kill(); });
   paths.clear();
   active = null;
-  retryAt['кабель'] = retryAt['wi-fi'] = 0;
+  retryAt['кабель'] = retryAt.adb = retryAt['wi-fi'] = 0;
   showVia();
   status('');
   if (on) {
@@ -408,22 +463,26 @@ function wake() {
 async function keepRoute() {
   if (!wantCodec) return;   // ещё выясняем кодек (внизу файла)
   const now = Date.now();
-  const link = !ONLY_WIFI && cableLink();
-  const cable = paths.get('кабель'), wifi = paths.get('wi-fi');
-  if (cable && !link) {   // кабель вынут — путь мёртв, ждать SSH (≈ 6 с) незачем
-    paths.delete('кабель');
-    cable.kill();
-    if (active === cable) active = null;
-  }
-  if (off) {   // один тихий путь — по кабелю, если он есть, иначе по Wi-Fi; молчит дольше 95 с — мёртв
+  const link = !ONLY_WIFI && !ONLY_ADB && cableLink();
+  const cable = paths.get('кабель');
+  const drop = (p) => {
+    paths.delete(p.way);
+    p.kill();
+    if (active === p) active = null;
+  };
+  if (cable && !link) drop(cable);   // кабель вынут — путь мёртв, ждать SSH (≈ 6 с) незачем
+  const alive = (p) => p && p.ready && now - p.lastData < (p.way === 'кабель' ? 300 : p.way === 'adb' ? 450 : 600);
+  // ADB: телефона в adb больше нет — путь мёртв; сеть кабеля заработала — он лишний, как только путь по ней живой
+  const adbPath = paths.get('adb');
+  if (adbPath && (!adbPort || (link && alive(paths.get('кабель'))))) drop(adbPath);
+  if (off) {   // один тихий путь — по кабелю, если он есть, иначе ADB, иначе Wi-Fi; молчит дольше 95 с — мёртв
     lostSince = 0;
     paths.forEach((p) => { if (now - Math.max(p.lastData, p.opened) > PARKED_SILENT_MS) p.kill(); });
     if (paths.size || probing) return;
-    const way = link ? 'кабель' : 'wi-fi';
-    if (now >= retryAt[way] && (way === 'кабель' || wifiHost())) open(way, false);
+    const way = link ? 'кабель' : adbPort ? 'adb' : 'wi-fi';
+    if (now >= retryAt[way] && (way !== 'wi-fi' || wifiHost())) open(way, false);
     return;
   }
-  const alive = (p) => p && p.ready && now - p.lastData < (p.way === 'кабель' ? 300 : 600);
   // нет ни одного пути — первый, сразу с видео: по кабелю, если он есть и телефон по нему отвечает
   // телефон пропал (ни один путь не говорит 1,5 с) — обои и часы поверх застывшего стола, как у приставки
   if ([...paths.values()].some((p) => p.ready && now - p.lastData < 1500)) lostSince = 0;
@@ -440,6 +499,7 @@ async function keepRoute() {
       if (ok) return open('кабель', true);
       retryAt['кабель'] = Date.now() + 1500;
     }
+    if (!paths.size && !link && adbPort && now >= retryAt.adb) return open('adb', true);
     if (!paths.size && now >= retryAt['wi-fi']) {
       if (wifiHost()) open('wi-fi', true);
       else status('телефона не видно');
@@ -455,14 +515,15 @@ async function keepRoute() {
       if (ok && cableLink() && !paths.has('кабель')) open('кабель', false);
       else retryAt['кабель'] = Date.now() + 1500;
     }
+    if (!link && adbPort && !paths.has('adb') && now >= retryAt.adb) open('adb', false);
     if (!ONLY_WIFI && !paths.has('wi-fi') && now >= retryAt['wi-fi'] && wifiHost()) open('wi-fi', false);
   }
-  // видео — по кабелю, когда он живой; иначе — по живому
-  const c = paths.get('кабель'), w = paths.get('wi-fi');
-  const best = alive(c) ? c : alive(w) ? w : null;
-  if (best && best !== active && (best === c || !alive(active))) use(best);
+  // видео — по лучшему живому (кабель, ADB, Wi-Fi): лучший ожил — к нему; основной замолчал — к живому
+  const all = ['кабель', 'adb', 'wi-fi'].map((w) => paths.get(w)).filter(Boolean);
+  const best = all.find(alive) || null;
+  if (best && best !== active && (!alive(active) || RANK[best.way] < RANK[active.way])) use(best);
   else if (!active) {
-    const any = [c, w].find((p) => p && p.ready);
+    const any = all.find((p) => p.ready);
     if (any) use(any);
   }
 }
