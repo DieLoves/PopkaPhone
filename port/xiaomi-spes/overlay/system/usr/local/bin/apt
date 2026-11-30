@@ -1,0 +1,15 @@
+#!/bin/sh
+# НаомиФон — /usr/local/bin/apt (спека A5; docs/APPS.md): корень системы только для чтения, поэтому установка и
+# удаление программ — в /home (naomi-apt), остальное — настоящий apt (/usr/bin/apt). sudo ищет программы сначала в
+# /usr/local/bin (secure_path), так что «sudo apt install X» приходит сюда.
+case "${1:-}" in
+install|reinstall|remove|purge|autoremove)
+    exec /usr/local/bin/naomi-apt "$@" ;;
+list)
+    for a in "$@"; do [ "$a" = "--home" ] && exec /usr/local/bin/naomi-apt list; done ;;
+upgrade|full-upgrade|dist-upgrade)
+    echo "apt: система обновляется образом целиком (корень только для чтения); программы в /home —" \
+         "sudo apt install ПАКЕТ ещё раз" >&2
+    exit 1 ;;
+esac
+exec /usr/bin/apt "$@"

@@ -59,6 +59,9 @@
   tools/naomi claude [install|status]  Claude Desktop для Linux на столе (docs/CLAUDE.md; device/claude.sh):
                                  новейший пакет arm64 из репозитория Anthropic (≈ 185 МБ, подпись и SHA-256
                                  сверяются) → ~/naomi/opt/claude-desktop; status — что стоит и что новейшее
+  tools/naomi apt [АРГУМЕНТЫ]    apt на телефоне (docs/APPS.md): списки — на /userdata, «sudo apt install» —
+                                 в /home (naomi-apt); ставит его в систему и делает apt update; с аргументами —
+                                 apt на телефоне (tools/naomi apt install -y libreoffice-writer)
   tools/naomi dict               словари клавиатуры (docs/KEYBOARD.md): частоты слов (нет в downloads/dict —
                                  скачивает с GitHub, ≈ 30 МБ, сверяет SHA-256) → дерево слов → телефон
                                  (~/.local/share/naomi/dict)
@@ -674,6 +677,46 @@ def cmd_wine(args):
         ssh_run(f"sh {PHONE}/bin/wine.sh status", check=False)
     else:
         ssh_run(f"sh {PHONE}/bin/wine.sh fetch && sh {PHONE}/bin/wine.sh box64 && sh {PHONE}/bin/wine.sh mesa")
+
+
+def cmd_apt(args):
+    """apt на телефоне (спека A5, docs/APPS.md): корень только для чтения — списки apt на /userdata, «sudo apt
+    install» — в /home (naomi-apt). Ставит запускалку apt, naomi-apt и настройку apt в систему (корень на запись на
+    миг, только если файлы другие), потом apt update; с аргументами — apt на телефоне (tools/naomi apt install -y X)."""
+    if not ssh_ok():
+        die("нужен SSH (tools/naomi access)")
+    ov = os.path.join(ROOT, "port", "xiaomi-spes", "overlay", "system")
+    files = [("usr/local/bin/naomi-apt", "/usr/local/bin/naomi-apt", "755"),
+             ("usr/local/bin/apt", "/usr/local/bin/apt", "755"),
+             ("etc/apt/apt.conf.d/60naomi", "/etc/apt/apt.conf.d/60naomi", "644")]
+    ssh_run(f"mkdir -p {PHONE}/apt")
+    for src, _, _ in files:
+        push(os.path.join(ov, *src.split("/")), f"{PHONE}/apt/{os.path.basename(src)}")
+    pairs = " ".join(f"{PHONE}/apt/{os.path.basename(s)}:{d}:{m}" for s, d, m in files)
+    ssh_run(f"""set -e
+changed=""
+for p in {pairs}; do
+    src=${{p%%:*}}; rest=${{p#*:}}; dst=${{rest%%:*}}
+    cmp -s "$src" "$dst" || changed=1
+done
+sudo -n mkdir -p /userdata/naomi/apt/lists/partial /userdata/naomi/apt/cache/archives/partial /userdata/naomi/apt/debs
+if [ -n "$changed" ]; then
+    sudo -n sh -c 'mount -o remount,rw / || exit 1
+        r=0
+        for p in "$@"; do
+            src=${{p%%:*}}; rest=${{p#*:}}; dst=${{rest%%:*}}; mode=${{rest#*:}}
+            install -D -m "$mode" -o root -g root "$src" "$dst" || r=1
+        done
+        sync; mount -o remount,ro / || echo "внимание: корень остался на запись" >&2
+        exit $r' sh {pairs}
+    echo "apt стола поставлен: /usr/local/bin/apt, /usr/local/bin/naomi-apt, /etc/apt/apt.conf.d/60naomi"
+else
+    echo "apt стола уже стоит"
+fi""")
+    if args:
+        ssh_run("sudo -n apt " + " ".join(shlex.quote(a) for a in args), check=False)
+    else:
+        ssh_run("sudo -n apt update 2>&1 | tail -3", check=False)
 
 
 def cmd_claude(args):
@@ -1325,6 +1368,8 @@ def main():
         cmd_wine(args)
     elif cmd == "claude":
         cmd_claude(args)
+    elif cmd == "apt":
+        cmd_apt(args)
     elif cmd == "fonts":
         cmd_fonts()
     elif cmd == "desktop-wallpaper":

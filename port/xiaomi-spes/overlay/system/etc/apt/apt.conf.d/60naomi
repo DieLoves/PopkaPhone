@@ -1,0 +1,7 @@
+// НаомиФон (спека A5; docs/APPS.md): корень системы только для чтения — списки и кэш apt на /userdata, без переводов
+// описаний (~280 МБ → меньше). Установка программ — в /home (/usr/local/bin/apt → naomi-apt).
+Dir::State::Lists "/userdata/naomi/apt/lists";
+Dir::Cache "/userdata/naomi/apt/cache";
+Acquire::Languages "none";
+// пользователя _apt в образе нет — без смены пользователя (иначе предупреждение на каждый запуск)
+APT::Sandbox::User "root";
