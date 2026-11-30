@@ -4,6 +4,7 @@ add_executable(naomi-shell main.cpp
     power.cpp power.h
     project_file.cpp project_file.h
     system_stats.cpp system_stats.h
+    media_players.cpp media_players.h
     phone_client.cpp phone_client.h
     dbus_plain.cpp dbus_plain.h
     dev_trace.cpp dev_trace.h

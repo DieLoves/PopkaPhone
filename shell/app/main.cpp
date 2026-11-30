@@ -31,6 +31,7 @@
 #include "files_model.h"
 #include "files_service.h"
 #include "keyboard_context.h"
+#include "media_players.h"
 #include "phone_client.h"
 #include "preview_service.h"
 #include "preview_video.h"
@@ -96,6 +97,7 @@ int main(int argc, char **argv)
     DisplayStats stats;
     PhoneClient phone;
     SystemStats system;
+    MediaPlayers media;
     Power power;
     AppLauncher apps(waylandSocket, density);
     AndroidApps android(waylandSocket);   // Android-приложения (Waydroid, docs/ANDROID.md)
@@ -139,6 +141,7 @@ int main(int argc, char **argv)
     ctx->setContextProperty("naomiPower", &power);
     ctx->setContextProperty("naomiPhone", &phone);
     ctx->setContextProperty("naomiSystem", &system);
+    ctx->setContextProperty("naomiMedia", &media);
     ctx->setContextProperty("naomiApps", &apps);
     ctx->setContextProperty("naomiAndroid", &android);
     ctx->setContextProperty("naomiGames", &games);
