@@ -31,6 +31,13 @@ Item {
     DragHandler {
         target: null
         xAxis.enabled: true; yAxis.enabled: false
+        // палец уже ведёт ползунок — не отдавать: иначе вертикальный жест шторки (DragHandler со своими
+        // свойствами — для Qt «другого типа», ему перехват разрешён) забирал касание, стоило пальцу уйти вверх
+        // или вниз на порог, и ползунок вставал посреди движения (spes, 30 ноября 2026: журнал qt.pointer.grab).
+        // Вертикальный смах, начатый на ползунке, по-прежнему достаётся шторке: ползунок берёт касание только
+        // после горизонтального порога
+        grabPermissions: PointerHandler.CanTakeOverFromItems | PointerHandler.CanTakeOverFromHandlersOfDifferentType
+                         | PointerHandler.ApprovesCancellation
         onCentroidChanged: if (active) root.set(centroid.position.x)
         onActiveChanged: if (!active) root.live = -1
     }
