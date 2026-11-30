@@ -99,8 +99,23 @@ function deskHeight() {
   const h = Math.round(1280 * innerHeight / innerWidth / 4) * 4;
   return Math.min(960, Math.max(720, h));
 }
+// NAOMI_MIRROR_DESK=ШxВ@масштаб (точки, например 1280x720@1 — кадр 1280 × 720) — стол постоянной формы, не по окну:
+// для замеров (этап 5 spes: 720p30); как у приставки — высота, ширина, масштаб × 1000
+const FIXED_DESK = (() => {
+  const m = /^(\d+)x(\d+)@([\d.]+)$/.exec(process.env.NAOMI_MIRROR_DESK || '');
+  return m ? { w: Number(m[1]), h: Number(m[2]), milli: Math.round(Number(m[3]) * 1000) } : null;
+})();
 function syncDesk(force) {
   if (!desktop()) return;
+  if (FIXED_DESK) {
+    if (!force) return;
+    const b = Buffer.alloc(6);
+    b.writeUInt16LE(FIXED_DESK.h, 0);
+    b.writeUInt16LE(FIXED_DESK.w, 2);
+    b.writeUInt16LE(FIXED_DESK.milli, 4);
+    send(T.DESKSIZE, b);
+    return;
+  }
   const h = deskHeight();
   if (!force && hello && hello.mode === 'desktop' && hello.height === h * 3 / 2) return;   // уже такой
   const b = Buffer.alloc(2);
@@ -323,8 +338,9 @@ function screensJson() {
       w: Math.round(innerWidth * devicePixelRatio), h: Math.round(innerHeight * devicePixelRatio) }],
   }));
 }
-// частота стола, когда главный экран — это окно: частота экрана Mac, но не больше 60 (стол и кодер настроены под 60)
-const SCREEN_HZ = Math.min(60, Math.max(30, Math.round(ipcRenderer.sendSync('screen-hz'))));
+// частота стола, когда главный экран — это окно: частота экрана Mac, но не больше 60 (стол и кодер настроены под 60);
+// NAOMI_MIRROR_FPS=30…60 — своя (замеры)
+const SCREEN_HZ = Math.min(60, Math.max(30, Math.round(Number(process.env.NAOMI_MIRROR_FPS) || ipcRenderer.sendSync('screen-hz'))));
 const screenHz = () => SCREEN_HZ;
 
 function setActive(me) {
