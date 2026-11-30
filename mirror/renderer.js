@@ -1,8 +1,8 @@
 // НаомиФон Mirror — страница окна (docs/STREAM.md, «Окно на Mac»; рабочий стол — docs/DESKTOP.md):
 //  • что смотреть — рабочий стол (по умолчанию: второй экран телефона, 16:9, мышь как мышь) или экран телефона
 //    (мышь как палец); ⌘1 / ⌘2 (меню «Вид»), выбор помнится;
-//  • связь — `ssh -W 127.0.0.1:8478` на телефон ключом разработчика (private/ssh), сразу два пути — по кабелю и по
-//    Wi-Fi, видео по одному; кабель вставили или вынули — переход без шва (keepRoute, «Пути» ниже);
+//  • связь — SSH к 127.0.0.1:8478 телефона (ssh.js, внутри окна) ключом разработчика (private/ssh) или сопряжения,
+//    сразу два пути — по кабелю и по Wi-Fi, видео по одному; кабель вставили или вынули — переход без шва (keepRoute, «Пути» ниже);
 //    служба трансляции слушает только у себя, открытого порта у телефона нет;
 //  • видео — H.264 Annex B, аппаратный декодер (WebCodecs → VideoToolbox на Mac), кадр — на холст в обновление
 //    экрана, каждый в своё (после провала связи — догоняет, не больше чем на 3 кадра);
@@ -50,7 +50,6 @@ const DEVICE = (() => {
 })();
 // Чем входить по SSH: ключ разработчика (private/ssh) — как раньше; нет его (собранное приложение) или
 // NAOMI_MIRROR_PAIR=1 — свой ключ окна и сопряжение с телефоном (pairing.js, спека B6)
-const { sshBin } = require('./pairing');
 const pairing = require('./pairing').createPairing({ userData: ipcRenderer.sendSync('user-data'), dev: {
   key: path.join(SSH_DIR, TARGETS[DEVICE].key), knownHosts: path.join(SSH_DIR, 'known_hosts'), alias: TARGETS[DEVICE].alias } });
 const IS_MAC = os.platform() === 'darwin', IS_WIN = os.platform() === 'win32';
@@ -347,14 +346,8 @@ function open(way, use) {
   const d = adb ? { host, port: adbPort } : directFor(way);
   const auth = d ? null : pairing.auth();
   if (!d && !auth) return;   // компьютер ещё не пущен — сначала сопряжение (keepRoute)
-  const me = d ? directPath(d) : spawn(sshBin('ssh'), [
-    '-i', auth.key,
-    '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=4',
-    '-o', `ServerAliveInterval=${quiet ? PARKED_PING_MS / 1000 : 2}`, '-o', 'ServerAliveCountMax=3',
-    // в кавычках и с /: ssh делит значение по пробелам, а папка данных приложения — «NaomiPhone Mirror»
-    '-o', `UserKnownHostsFile="${auth.knownHosts.replace(/\\/g, '/')}"`, '-o', `HostKeyAlias=${auth.alias}`,
-    '-W', `127.0.0.1:${PORT}`, `phablet@${host}`,
-  ]);
+  // SSH — внутри окна (ssh.js, ssh2; было ssh.exe -W): проверка связи раз в 2 с, у тихого пути — раз в 30 с
+  const me = d ? directPath(d) : pairing.tunnel(host, PORT, quiet ? PARKED_PING_MS : 2000);
   Object.assign(me, { way, inbuf: Buffer.alloc(0), lastData: 0, ready: false, route: 0, rtt: 0, quiet, opened: Date.now() });
   paths.set(way, me);
   me.stdin.on('error', () => {});   // путь оборвался — пишем в закрытую трубу: не страшно, он закроется

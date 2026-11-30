@@ -1,5 +1,5 @@
 // Сопряжение окна с телефоном (спека B6; телефон — shell/app/mirror_pairing.h; docs/STREAM.md, «Сопряжение»).
-// Свой ключ SSH окна — в папке данных приложения (ssh/id_ed25519, делает ssh-keygen системы), known_hosts — там же, из
+// Свой ключ SSH окна — в папке данных приложения (ssh/id_ed25519, формат OpenSSH — ssh.js), known_hosts — там же, из
 // ответа телефона. Компьютера на телефоне нет — запрос по кабелю (10.77.0.1:8479): окно шлёт имя и свой ключ, телефон
 // — свой ключ хоста; код сверки (6 цифр из SHA-256 ключа окна и ключа хоста) — на обоих экранах; на телефоне решают:
 // «только сейчас» (доступ, пока окно открыто: окно продлевает его — Lease — и «забывает», когда его закрыли), «всегда»
@@ -10,16 +10,9 @@ const fs = require('fs');
 const net = require('net');
 const os = require('os');
 const path = require('path');
-const { execFileSync, spawn } = require('child_process');
+const ssh = require('./ssh');   // SSH внутри окна (ssh2), без ssh.exe и ssh-keygen.exe (спека C1, W3)
 
 const PAIR_PORT = 8479;
-// ssh и ssh-keygen: на Windows — системные (OpenSSH Windows), а не из Git, если он раньше в PATH: ключ, сделанный одним,
-// другой считает открытым всем (права файла они понимают по-разному) и не берёт
-function sshBin(name) {
-  if (process.platform !== 'win32') return name;
-  const sys = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'OpenSSH', name + '.exe');
-  return fs.existsSync(sys) ? sys : name;
-}
 const ALIAS = 'naomiphone-paired';   // имя ключа хоста телефона в своём known_hosts
 
 function blobOf(line) {   // "ssh-ed25519 BASE64 …" → двоичный ключ
@@ -48,7 +41,7 @@ function createPairing({ userData, dev }) {
   function ensureKey() {
     if (fs.existsSync(key) && fs.existsSync(key + '.pub')) return;
     fs.mkdirSync(dir, { recursive: true });
-    execFileSync(sshBin('ssh-keygen'), ['-q', '-t', 'ed25519', '-N', '', '-C', `naomi-mirror ${os.hostname()}`, '-f', key]);
+    ssh.keygen(key, `naomi-mirror ${os.hostname()}`);
   }
   const publicKey = () => fs.readFileSync(key + '.pub', 'utf8').trim().split(/\s+/).slice(0, 2).join(' ');
   const always = () => { try { return JSON.parse(fs.readFileSync(stateFile, 'utf8')).access === 'always'; } catch { return false; } };
@@ -80,15 +73,11 @@ function createPairing({ userData, dev }) {
           .trim().split(/\s+/).slice(0, 2).join(' ');
       } catch { return ''; }
     },
-    // ssh -W к порту телефона (127.0.0.1:port) тем же ключом, что и трансляция: процесс ssh, stdin/stdout — сам порт
-    tunnel(host, port) {
+    // к порту телефона (127.0.0.1:port) тем же ключом, что и трансляция (ssh.js — как ssh -W): stdin/stdout — сам порт
+    tunnel(host, port, keepaliveMs) {
       const auth = this.auth();
       if (!auth) return null;
-      return spawn(sshBin('ssh'), [
-        '-i', auth.key, '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=4',
-        '-o', `UserKnownHostsFile="${auth.knownHosts.replace(/\\/g, '/')}"`, '-o', `HostKeyAlias=${auth.alias}`,
-        '-W', `127.0.0.1:${port}`, `phablet@${host}`,
-      ], { windowsHide: true });
+      return ssh.tunnel({ host, port, ...auth, keepaliveMs });
     },
     // Блокировка окна (спека C9): строка JSON порту 8479 через ssh -W (запертый ключ телефон пускает только туда) и
     // ответ одной строкой. Итог — объект ответа, или { fail: 'prohibited' } (ключ не заперт: к 8479 не пускают),
@@ -155,4 +144,4 @@ function createPairing({ userData, dev }) {
   };
 }
 
-module.exports = { createPairing, sshBin };
+module.exports = { createPairing };
