@@ -103,6 +103,31 @@ function createWindow() {
   return win;
 }
 
+// Сеть кабеля (у компьютера адрес 10.77.0.x — кабель вставлен, телефон раздал адрес) — странице (renderer.js,
+// cableLink). Опрос адаптеров os.networkInterfaces() синхронный, а на Windows это GetAdaptersAddresses: 4–8 мс за
+// вызов. Страница звала его каждые 100 мс в своём потоке — тот же поток рисует кадры, и окно пропускало обновление
+// экрана ровно раз в 100 мс, а очередь показа копила лишний кадр (+17 мс; docs/STREAM.md, «Очередь показа»).
+// Теперь опрос — в своём потоке, раз в 250 мс, странице — только смена.
+const { Worker } = require('worker_threads');
+let cableNet = false;
+const cableWatch = new Worker(`
+  const { parentPort } = require('worker_threads');
+  const os = require('os');
+  let last = null;
+  const check = () => {
+    const up = Object.values(os.networkInterfaces()).flat()
+      .some((a) => a && a.family === 'IPv4' && a.address.startsWith('10.77.0.'));
+    if (up !== last) parentPort.postMessage(last = up);
+  };
+  check();
+  setInterval(check, 250);
+`, { eval: true });
+cableWatch.on('message', (up) => {
+  cableNet = up;
+  BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('cable-net', up));
+});
+ipcMain.on('cable-net', (e) => { e.returnValue = cableNet; });
+
 // ⌘V: текст буфера Mac — странице (у неё модуля clipboard нет)
 ipcMain.handle('clipboard-text', () => clipboard.readText());
 // где хранить обои заставки (docs/SCREENS.md) и какая частота у экрана — странице

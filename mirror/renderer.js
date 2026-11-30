@@ -320,9 +320,14 @@ function wifiHost() {
   try { return JSON.parse(fs.readFileSync(path.join(ROOT, 'private', 'device.json'), 'utf8')).wifi_ip; } catch { return null; }
 }
 
-function cableLink() {   // у Mac есть адрес сети кабеля: кабель вставлен, телефон раздал адрес
+// у компьютера есть адрес сети кабеля: кабель вставлен, телефон раздал адрес. Опрос адаптеров — в main.js, в своём
+// потоке (здесь он стоил 4–8 мс раз в 100 мс и срывал обновления экрана); сюда — только смена
+let cableNet = false;
+ipcRenderer.on('cable-net', (_e, up) => { cableNet = up; });
+cableNet = ipcRenderer.sendSync('cable-net');
+function cableLink() {
   if (DIRECT.length) return !!directFor('кабель');   // напрямую: «кабель» — первый адрес, жив ли он — cableUp
-  return Object.values(os.networkInterfaces()).flat().some((a) => a && a.family === 'IPv4' && a.address.startsWith('10.77.0.'));
+  return cableNet;
 }
 
 function open(way, use) {
@@ -875,7 +880,7 @@ setInterval(() => {
     + `телефон (кадр → сжат) ${f1(median(s.phone))} мс\n`
     + `связь ${f1(median(s.net))} мс · провал до ${f1(stats.stall)} мс · пинг ${f1(stats.rtt / 1000)} мс\n`
     + `распаковка ${f1(median(s.decode))} мс\n`
-    + `итого до Mac ${f1(median(s.total))} мс · не показано ${stats.skipped}\n`
+    + `итого до показа ${f1(median(s.total))} мс · не показано ${stats.skipped}\n`
     + `кадры по путям (пришло / первыми): ${per}\n`
     + `кодек ${hello ? hello.codec : '—'} · звук ${WANT_AUDIO ? `${stats.audio} кусков/с${stats.audioGap ? `, провалов ${stats.audioGap}` : ''}`
       + `${stats.audioDrop ? `, сброшено ${stats.audioDrop}` : ''}` : 'нет'}`
