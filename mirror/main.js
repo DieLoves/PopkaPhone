@@ -140,6 +140,9 @@ ipcMain.on('cable-net', (e) => { e.returnValue = cableNet; });
 
 // ⌘V: текст буфера Mac — странице (у неё модуля clipboard нет)
 ipcMain.handle('clipboard-text', () => clipboard.readText());
+// на столе скопировали текст (Clip, спека C5) — в буфер компьютера; на Windows концы строк — CRLF
+ipcMain.on('clipboard-write', (_e, text) =>
+  clipboard.writeText(process.platform === 'win32' ? String(text).replace(/\r?\n/g, '\r\n') : String(text)));
 // где хранить обои заставки (docs/SCREENS.md) и какая частота у экрана — странице
 ipcMain.on('user-data', (e) => { e.returnValue = app.getPath('userData'); });
 ipcMain.on('screen-hz', (e) => { e.returnValue = screen.getPrimaryDisplay().displayFrequency || 60; });

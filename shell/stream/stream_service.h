@@ -192,6 +192,9 @@ private:
     void onLockViewer(bool on, bool fresh);
     void onMonitor(const QVariantMap &monitor);
     void onLayout(const QString &layout);   // "" — зритель ушёл
+    // буфер обмена (Clip, спека C5): зритель прислал текст — в буфер оболочки; буфер оболочки сменился — зрителям
+    void onViewerClip(const QString &text);
+    void onClipboard();
     void onPadTouch(const QVariantMap &touch);
     void checkCursor();   // форма курсора стола сменилась — зрителю (Cursor)
     void checkIdleExit(); // стол без дела дольше, чем в настройках «Без дока», — уходит
@@ -257,5 +260,6 @@ private:
     uint8_t m_cursor = 0;         // последняя, что ушла зрителю (stream::CursorShape)
     bool m_shotSelecting = false;
     QString m_layout;             // раскладка зрителя; "" — не сообщает или его нет
+    QString m_clipFromViewer;     // последний текст буфера от зрителя: его же обратно зрителям не слать
     HardKeyboard *m_keyboard = nullptr;   // клавиатура самого телефона
 };

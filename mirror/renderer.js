@@ -68,7 +68,8 @@ const PORT = 8478;
 const T = { HELLO: 1, VIDEO: 2, PONG: 3, ROUTE: 4, AUDIO: 8, SWITCH: 9, PING: 10, TOUCH: 11, SCROLL: 12, KEY: 13, KEYFRAME: 14,
   NAV: 15, VIEWER: 16, MODE: 17, POINTER: 18, JOIN: 19, USE: 20, INPUT: 21, DESKSIZE: 22, WANT: 23, AWAY: 27,
   REVEAL: 28, AWAYSHOWN: 29, WAKE: 30, SCREEN: 32, CURSOR: 34, SCREENS: 38, SHOW: 39, CURSORAT: 40, WALLPAPER: 41,
-  LEASE: 47, LOCK: 48 };
+  LAYOUT: 36, LEASE: 47, LOCK: 48, CLIP: 49 };
+const CLIP_MAX = 256 * 1024;   // буфер обмена (Clip) — не больше (stream_protocol.h, kClipMax)
 // форма курсора стола (Cursor, stream_protocol.h CursorShape) — системным курсором macOS: края окон, текст, ссылки
 const CURSOR_CSS = ['default', 'pointer', 'text', 'ew-resize', 'ns-resize', 'nwse-resize', 'nesw-resize', 'move',
   'grabbing', 'progress', 'not-allowed', 'crosshair', 'none'];
@@ -393,10 +394,12 @@ function open(way, use) {
   if (use && !quiet) {
     setActive(me);
     // HEVC, как у приставки: стол один на всех, кодер у телефона один (docs/SCREENS.md); частота — экрана Mac
+    // clip — буфер стола сюда (спека C5): на Windows и Linux; окно Mac вставляет своё по ⌘V, как раньше
     send(T.WANT, Buffer.from(JSON.stringify({ codec: wantCodec || 'h264', fps: screenHz(), lock: true,
-      ...(WANT_AUDIO ? { audio: true } : {}) })));
+      ...(WANT_AUDIO ? { audio: true } : {}), ...(IS_MAC ? {} : { clip: true }) })));
     syncDesk(true);   // форма стола — раньше выбора стола: телефон пришлёт один Hello уже нужного размера
     send(T.MODE, Buffer.from([mode === 'desktop' ? 1 : 0]));
+    if (layoutRu !== null) send(T.LAYOUT, Buffer.from([layoutRu ? 1 : 0]));   // EN / RU на панели стола
   }
   pingOn(me);
 }
@@ -815,6 +818,15 @@ function handle(me, type, body) {
       layoutClock();
       setClock(clockOn, 0);
     } catch {}
+  } else if (type === T.CLIP) {   // на столе скопировали текст — в буфер компьютера (копии по другим путям — мимо)
+    const text = body.toString('utf8');
+    if (text !== clipIn) {
+      clipIn = text;
+      ipcRenderer.send('clipboard-write', text);
+      console.log(`буфер стола → компьютер: ${text.length} знаков`);
+    }
+  } else if (type === T.LAYOUT) {   // щелчок по EN / RU на панели стола: раскладку Windows отсюда не сменить — своя
+    if (!IS_MAC && layoutRu !== null) send(T.LAYOUT, Buffer.from([layoutRu ? 1 : 0]));
   } else if (type === T.WALLPAPER) {   // обои стола — заставке: помнятся до следующего запуска
     const hash = body.subarray(0, 16).toString().replace(/\0+$/, ''), jpeg = body.subarray(16);
     if (hash !== wallHash) {
@@ -1266,16 +1278,43 @@ function onKeyPc(e, down) {
 
 // телефону — текст буфера компьютера; столу — Ctrl+V с этим текстом: поле его напечатает, «Файлы» вставят файлы.
 // Буфер — у главного процесса (в странице Electron модуля clipboard нет)
+// Буфер — ещё и в буфер стола (Clip, спека C5): из него вставляют программы Linux (браузер, Claude, «Терминал») —
+// Ctrl+V доходит до них клавишей, а не текстом. Только по Ctrl+V: сам буфер компьютера на телефон не уходит
 function paste() {
   ipcRenderer.invoke('clipboard-text').then((raw) => {
     const text = (raw || '').replace(/\r\n?/g, '\n');   // концы строк Windows (CRLF) — как у телефона
+    if (!IS_MAC && text && Buffer.byteLength(text) <= CLIP_MAX) {
+      clipIn = text;   // тот же текст телефон обратно не шлёт, а если и пришлёт — он уже в буфере
+      send(T.CLIP, Buffer.from(text, 'utf8'));
+    }
     if (desktop()) { key(true, KEY_V, CTRL, text); key(false, KEY_V, CTRL, text); }
     else if (text) { key(true, 0, 0, text); key(false, 0, 0, text); }
   });
 }
 
+// Раскладка (спека C5): EN / RU на панели стола — по раскладке Windows. Её Chromium называет картой клавиш
+// (navigator.keyboard.getLayoutMap: KeyQ — «й» или «q»), пока окно в фокусе — раз в секунду; набранная буква — сразу
+let layoutRu = null, clipIn = null;
+function setLayoutRu(ru) {
+  if (ru === layoutRu) return;
+  layoutRu = ru;
+  console.log(`раскладка: ${ru ? 'RU' : 'EN'}`);
+  send(T.LAYOUT, Buffer.from([ru ? 1 : 0]));
+}
+const CYRILLIC = /\p{Script=Cyrillic}/u;
+function checkLayout() {
+  if (IS_MAC || !navigator.keyboard || !document.hasFocus()) return;
+  navigator.keyboard.getLayoutMap().then((m) => {
+    const q = m.get('KeyQ') || '';
+    if (q) setLayoutRu(CYRILLIC.test(q));
+  }).catch(() => {});
+}
+if (!IS_MAC) { setInterval(checkLayout, 1000); addEventListener('focus', checkLayout); checkLayout(); }
+
 function onKey(e, down) {
   if (locked) return;   // окно заперто: клавиши — полю PIN, столу ничего
+  if (!IS_MAC && down && /^Key[A-Z]$/.test(e.code) && [...e.key].length === 1 && !e.ctrlKey && !e.altKey)
+    setLayoutRu(CYRILLIC.test(e.key));
   if (off) {   // заставка: клавиша (не ⌘-сочетание окна и не один модификатор) — «стол сюда»
     if (down && !e.metaKey && !['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key)) {
       e.preventDefault();

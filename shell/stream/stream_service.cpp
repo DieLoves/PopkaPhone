@@ -17,7 +17,9 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QBuffer>
+#include <QClipboard>
 #include <QCryptographicHash>
+#include <QGuiApplication>
 #include <QImage>
 #include <QJsonObject>
 #include <QLoggingCategory>
@@ -312,6 +314,8 @@ struct StreamService::Shared {
     std::atomic<bool> decodersNear{false};
     // заперто хоть одно окно Mirror (спека C9): пути не через sshd (ADB — без ключа, чей он, не узнать) — не пускать
     std::atomic<bool> mirrorLocked{false};
+    std::string clip;                   // буфер стола сменился (текст) — зрителям, что просили Clip
+    bool clipDirty = false;
     std::string mouse, screen, pad;   // настройки стола — JSON сообщений Mouse, Screen и Pad ("" — стол их ещё не дал)
     uint8_t cursor = stream::CursorArrow;   // форма курсора стола под мышью (Cursor) — с настройками, после Join
     bool cursorDirty = false;               // сменилась — зрителю одна она, по всем путям
@@ -630,6 +634,7 @@ private:
         std::set<uint32_t> seen;         // номера ввода, уже выполненные (ввод идёт по всем путям)
         // что он просит (Want, Mode, DeskSize); новый сеанс — снова H.264, 90 к/с, экран телефона
         bool hevc = false, audio = false, lock = false;
+        bool clip = false;               // просит буфер стола (Want "clip": окно Windows и Linux)
         bool wanted = false;             // Want в этом сеансе уже был
         int deskFps = kDeskFps, encodeFps = kDeskFps;
         int mode = Phone;
@@ -953,6 +958,11 @@ void StreamService::Worker::run()
             const int idleTest = m_s->idleTest;
             const uint8_t cursor = m_s->cursor;
             const int layoutWant = m_s->layoutWant, brightnessStep = m_s->brightnessStep;
+            const bool clipDirty = m_s->clipDirty;
+            std::string clip;
+            if (clipDirty)
+                clip.swap(m_s->clip);
+            m_s->clipDirty = false;
             m_s->brightnessStep = 0;
             m_s->cursorDirty = false;
             m_s->idleTest = -1;
@@ -969,6 +979,12 @@ void StreamService::Worker::run()
             if (layoutWant >= 0) {
                 const uint8_t ru = uint8_t(layoutWant);
                 sendAll(message(stream::Layout, &ru, 1));
+            }
+            if (clipDirty) {   // буфер стола — зрителям, что его просили, по всем их путям
+                const auto msg = message(stream::Clip, reinterpret_cast<const uint8_t *>(clip.data()), clip.size());
+                for (size_t k = 0; k < m_paths.size(); ++k)
+                    if (const Viewer *cv = viewerOf(m_paths[k]); m_paths[k].joined && cv && cv->clip)
+                        send(msg, int(k));
             }
             if (dirty)
                 sendSettings(-1);
@@ -1586,7 +1602,7 @@ void StreamService::Worker::startViewer(Viewer &v)
     const bool firstLive = !m_session;
     v.live = true;
     v.seen.clear();
-    v.hevc = v.audio = v.lock = false;   // что просил в прошлом сеансе — не в этот: скажет снова (Want, Mode, DeskSize)
+    v.hevc = v.audio = v.lock = v.clip = false;   // что просил в прошлом сеансе — не в этот: скажет снова (Want, Mode, DeskSize)
     v.wanted = false;
     v.deskFps = v.encodeFps = kDeskFps;
     v.mode = Phone;
@@ -2891,6 +2907,12 @@ void StreamService::Worker::handle(size_t i, uint8_t type, const uint8_t *p, siz
             post([svc = m_service, renew, fingerprint] { emit svc->mirrorLease(renew, fingerprint); });
         }
         break;
+    case stream::Clip:   // зритель: положи в буфер стола (по Ctrl+V окна — следом сама клавиша)
+        if (n <= stream::kClipMax) {
+            const QString text = QString::fromUtf8(reinterpret_cast<const char *>(p), qsizetype(n));
+            post([svc = m_service, text] { svc->onViewerClip(text); });
+        }
+        break;
     case stream::Layout:   // раскладка клавиатуры зрителя: при подключении и когда сменилась
         if (n >= 1) {
             const QString layout = p[0] ? QStringLiteral("RU") : QStringLiteral("EN");
@@ -2924,6 +2946,7 @@ void StreamService::Worker::handle(size_t i, uint8_t type, const uint8_t *p, siz
         v.hevc = w.value(QStringLiteral("codec")).toString() == QStringLiteral("hevc");
         v.lock = w.value(QStringLiteral("lock")).toBool();
         v.audio = w.value(QStringLiteral("audio")).toBool();
+        v.clip = w.value(QStringLiteral("clip")).toBool();
         v.wanted = true;
         applyWants();
         break;
@@ -2956,6 +2979,7 @@ StreamService::StreamService(QObject *parent)
     , m_input(new StreamInput(this))
 {
     m_shared->width[Phone] = envInt("NAOMI_STREAM_WIDTH", 720);
+    connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, &StreamService::onClipboard);
     m_enabled = QSettings(QStringLiteral("naomi"), QStringLiteral("shell")).value(QStringLiteral("stream/enabled"), true).toBool();
     if (!m_enabled)
         qCInfo(lcStream, "трансляция выключена (плитка «трансляция») — зрители будут ждать тихо");
@@ -3240,6 +3264,38 @@ void StreamService::onLayout(const QString &layout)
     }
     m_layout = layout;
     emit layoutChanged();
+}
+
+// Буфер обмена (спека C5). Зритель прислал текст (Ctrl+V окна) — в буфер оболочки: его же композитор предлагает
+// программам Wayland (ShellCompositor), так вставят и браузер, и Claude, и «Терминал»
+void StreamService::onViewerClip(const QString &text)
+{
+    m_clipFromViewer = text;
+    qCInfo(lcStream, "буфер стола ← зритель: %lld знаков", static_cast<long long>(text.size()));
+    if (QGuiApplication::clipboard()->text() != text)
+        QGuiApplication::clipboard()->setText(text);
+}
+
+// Буфер оболочки сменился (скопировали поле стола, «Терминал» или программа Wayland) — текст зрителям, что просили
+// Clip; текст, что сам пришёл от зрителя, обратно не шлём
+void StreamService::onClipboard()
+{
+    const QString text = QGuiApplication::clipboard()->text();
+    if (text.isEmpty() || text == m_clipFromViewer)
+        return;
+    QByteArray utf8 = text.toUtf8();
+    if (size_t(utf8.size()) > stream::kClipMax) {
+        qCInfo(lcStream, "буфер стола: %lld байт — больше %zu, зрителю не ушёл", static_cast<long long>(utf8.size()),
+               stream::kClipMax);
+        return;
+    }
+    {
+        std::lock_guard lock(m_shared->m);
+        m_shared->clip.assign(utf8.constData(), size_t(utf8.size()));
+        m_shared->clipDirty = true;
+    }
+    qCInfo(lcStream, "буфер стола → зрителям: %lld знаков", static_cast<long long>(text.size()));
+    m_shared->wake();
 }
 
 QString StreamService::layout() const
