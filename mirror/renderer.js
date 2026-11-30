@@ -1059,7 +1059,8 @@ function onKeyPc(e, down) {
 // телефону — текст буфера компьютера; столу — Ctrl+V с этим текстом: поле его напечатает, «Файлы» вставят файлы.
 // Буфер — у главного процесса (в странице Electron модуля clipboard нет)
 function paste() {
-  ipcRenderer.invoke('clipboard-text').then((text) => {
+  ipcRenderer.invoke('clipboard-text').then((raw) => {
+    const text = (raw || '').replace(/\r\n?/g, '\n');   // концы строк Windows (CRLF) — как у телефона
     if (desktop()) { key(true, KEY_V, CTRL, text); key(false, KEY_V, CTRL, text); }
     else if (text) { key(true, 0, 0, text); key(false, 0, 0, text); }
   });

@@ -123,6 +123,14 @@ void KeyboardContext::externalKey(bool down, int qtKey, int modifiers, const QSt
     QObject *focus = QGuiApplication::focusObject();
     if (!focus)
         return;
+    // Ctrl+V зрителя приходит с текстом буфера его компьютера (stream_input.cpp, как и полям самого стола): в поле
+    // ввода — этим текстом. Клавишей программа вставила бы из своего буфера, о тексте зрителя не знающего: в браузере
+    // стола вставка была пустой (окно Windows, 30.11.2026). Не поле — клавишей: вставит своё (файлы, картинку)
+    if (qtKey == Qt::Key_V && (modifiers & Qt::ControlModifier) && !text.isEmpty() && query(Qt::ImEnabled).toBool()) {
+        if (down)
+            commit(text);
+        return;
+    }
     if (!qtKey && !text.isEmpty()) {
         const bool ascii = text.size() == 1 && text[0].unicode() < 0x80;
         if (!s_realKeys || (!ascii && query(Qt::ImEnabled).toBool())) {
