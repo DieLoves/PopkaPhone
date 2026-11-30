@@ -1,5 +1,6 @@
 #include "battery.h"
 
+#include <QDBusConnectionInterface>
 #include <QDir>
 #include <QFile>
 
@@ -47,6 +48,9 @@ Battery::Battery(QObject *parent)
 
     bus().connect(UPOWER, DISPLAY_DEVICE, "org.freedesktop.DBus.Properties", "PropertiesChanged", this,
                   SLOT(onUPower(QString,QVariantMap,QStringList)));
+    // UPower запускается по запросу шины (на spes upower.service не в автозапуске — его будил Lomiri): без Lomiri
+    // его никто не звал, и заряд стоял на 0 % (30 ноября 2026). Просим шину запустить; уже работает — ничего
+    bus().interface()->asyncCall(QStringLiteral("StartServiceByName"), QString::fromLatin1(UPOWER), 0u);
     follow(UPOWER, [this] {
         callAsync(UPOWER, DISPLAY_DEVICE, "org.freedesktop.DBus.Properties", "GetAll",
                   {"org.freedesktop.UPower.Device"}, [this](const QDBusMessage &reply) {
