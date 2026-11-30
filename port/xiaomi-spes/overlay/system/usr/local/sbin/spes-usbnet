@@ -109,6 +109,29 @@ address() {
     ip link set "$ifname" up
 }
 
+# adbd hangs after the host suspends the bus (FUNCTIONFS_SUSPEND when the laptop slept, 30.11.2026):
+# the transfer fails with ESHUTDOWN, adbd destroys the connection and never opens a new one. Its
+# monitor thread stays, the worker is gone, the endpoints stay open (so the gadget keeps ADB), and
+# Windows shows the phone "offline" until adbd restarts. A healthy adbd on a configured bus always
+# has a worker: FUNCTIONFS_ENABLE starts it at once. Such a state for 10 s - restart adbd; the
+# gadget follows it (network only, then network + ADB again), the network blinks for a few seconds.
+STUCK=0
+watch_adbd() {
+    u=$(udc)
+    if [ -z "$u" ] || [ "$(cat /sys/class/udc/"$u"/state 2>/dev/null || true)" != configured ] \
+        || [ ! -L $C/ffs.adb ]; then STUCK=0; return 0; fi
+    pid=$(systemctl show -p MainPID --value adbd.service 2>/dev/null || true)
+    if [ -z "$pid" ] || [ "$pid" = 0 ]; then STUCK=0; return 0; fi
+    names=$(cat /proc/"$pid"/task/*/comm 2>/dev/null || true)
+    case "$names" in *UsbFfs-monitor*) ;; *) STUCK=0; return 0 ;; esac
+    case "$names" in *UsbFfs-worker*) STUCK=0; return 0 ;; esac
+    STUCK=$((STUCK + 1))
+    [ $STUCK -ge 5 ] || return 0
+    log "adbd is stuck (USB monitor without a worker): restarting it"
+    STUCK=-30   # if the restart did not help, the next one is a minute later
+    systemctl restart adbd.service &
+}
+
 ffs() {
     n=0
     until [ -d $G/functions/ffs.adb ]; do
@@ -128,10 +151,12 @@ run() {
     /usr/sbin/dnsmasq --keep-in-foreground --conf-file=/dev/null --port=0 --interface=usb* \
         --bind-dynamic --dhcp-range=10.77.0.100,10.77.0.254,255.255.255.0,1h --dhcp-option=3 \
         --dhcp-option=6 --dhcp-authoritative --leasefile-ro --pid-file= --log-facility=- &
+    DNSMASQ=$!   # not $! in the loop: watch_adbd starts its own background jobs
     while sleep 2; do
         bind || true
         address || true
-        kill -0 $! 2>/dev/null || { log "dnsmasq exited"; exit 1; }
+        watch_adbd || true
+        kill -0 $DNSMASQ 2>/dev/null || { log "dnsmasq exited"; exit 1; }
     done
 }
 
