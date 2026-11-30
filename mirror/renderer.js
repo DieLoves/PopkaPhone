@@ -29,6 +29,22 @@ const ROOT = (() => {
 })();
 const SSH_DIR = path.join(ROOT, 'private', 'ssh');
 const CABLE = '10.77.0.1';
+// Телефон — как у tools/naomi (TARGETS, pick_device): NAOMI_DEVICE=redfin|spes, иначе «device» в private/device.json,
+// иначе по ключу: в private/ssh только spes_ed25519 — spes. key — ключ SSH в private/ssh; alias — под каким именем ключ
+// хоста в known_hosts (у spes — под адресом кабеля, у Wi-Fi тот же ключ)
+const TARGETS = {
+  redfin: { key: 'naomiphone_ed25519', alias: 'naomiphone' },
+  spes: { key: 'spes_ed25519', alias: CABLE },
+};
+const DEVICE = (() => {
+  let name = process.env.NAOMI_DEVICE;
+  if (!name) try { name = JSON.parse(fs.readFileSync(path.join(ROOT, 'private', 'device.json'), 'utf8')).device; } catch {}
+  if (!name) {
+    const has = (t) => fs.existsSync(path.join(SSH_DIR, TARGETS[t].key));
+    name = has('spes') && !has('redfin') ? 'spes' : 'redfin';
+  }
+  return TARGETS[name] ? name : 'redfin';
+})();
 const IS_MAC = os.platform() === 'darwin', IS_WIN = os.platform() === 'win32';
 // NAOMI_MIRROR_DIRECT=хост:порт[,хост:порт] — прямо по TCP, без SSH: первый адрес — «кабель», второй — «Wi-Fi».
 // Для симулятора телефона (tools/mirror-sim) и разработки; к настоящему телефону — только через SSH
@@ -245,10 +261,10 @@ function open(way, use) {
   const quiet = off;   // тихий путь: SSH проверяет связь раз в 30 с, а не раз в 2 с — Wi-Fi телефона не будится зря
   const d = directFor(way);
   const me = d ? directPath(d) : spawn('ssh', [
-    '-i', path.join(SSH_DIR, 'naomiphone_ed25519'),
+    '-i', path.join(SSH_DIR, TARGETS[DEVICE].key),
     '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=4',
     '-o', `ServerAliveInterval=${quiet ? PARKED_PING_MS / 1000 : 2}`, '-o', 'ServerAliveCountMax=3',
-    '-o', `UserKnownHostsFile=${path.join(SSH_DIR, 'known_hosts')}`, '-o', 'HostKeyAlias=naomiphone',
+    '-o', `UserKnownHostsFile=${path.join(SSH_DIR, 'known_hosts')}`, '-o', `HostKeyAlias=${TARGETS[DEVICE].alias}`,
     '-W', `127.0.0.1:${PORT}`, `phablet@${host}`,
   ]);
   Object.assign(me, { way, inbuf: Buffer.alloc(0), lastData: 0, ready: false, route: 0, rtt: 0, quiet, opened: Date.now() });
