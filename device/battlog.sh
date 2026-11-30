@@ -14,6 +14,8 @@ mkdir -p "$DIR"
 OUT="$DIR/battery-$(date +%Y%m%d-%H%M).csv"
 ps -eo pid,comm,time --sort=-time | head -25 > "${OUT%.csv}-ps-start.txt"
 echo "time,uptime_s,status,capacity,charge_uah,current_ua,voltage_uv,temp_dC,cpu_busy_pct,suspends,aosd,cxsd,apss_sleep_s,wifi,backlight,panel" > "$OUT"
+# mkdir -p от root создаёт и ~/naomi от root — тогда phablet не может писать в свою папку (tools/naomi: mkdir ~/naomi/bin)
+chown phablet:phablet "${DIR%/*}"
 chown -R phablet:phablet "$DIR"
 
 BL=/sys/class/backlight/panel0-backlight
