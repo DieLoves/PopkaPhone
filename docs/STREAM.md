@@ -936,9 +936,21 @@ cd mirror && npm install && node build-win.js      (или npm run build:win)
 компьютер видит CD-привод только для чтения с окном. Windows 7+ с носителей сама ничего не запускает, но для
 CD-привода показывает окно автозапуска «Запустить NaomiPhone Mirror» — один щелчок, без установки.
 
-- **Образ** — `mirror/make-disc.py` (pycdlib, Pillow): ISO 9660 + Joliet, метка `NAOMIPHONE`, на нём
-  `NaomiPhoneMirror.exe` (portable из `build-win.js`; без пробела — `open=` в `autorun.inf` — командная строка: с пробелом Windows отвечала «Нет приложения, сопоставленного с этим файлом»), `naomi.ico` и `autorun.inf` (UTF-16 с BOM — русская кнопка:
-  `open`, `icon`, `label`, `action`). На телефон — `tools/naomi mirror-disc` → `~/naomi/mirror/NaomiPhone-Mirror.iso`.
+- **Образ** — `mirror/make-disc.py` (pycdlib, Pillow, `csc.exe` Windows): ISO 9660 + Joliet, метка `NAOMIPHONE`,
+  ~370 МБ. На нём `autorun.inf` (UTF-16 с BOM — русская кнопка: `open`, `icon`, `label`, `action`), `naomi.ico`,
+  запускатель `NaomiPhoneMirror.exe` и `app\` — окно распакованным (`dist/win-unpacked`) с `version.txt` (версия и
+  отпечаток кода окна). На телефон — `tools/naomi mirror-disc` → `~/naomi/mirror/NaomiPhone-Mirror.iso`.
+- **Запускатель** (`mirror/disc/Launcher.cs`, C# 5, ~10 КБ — собирает компилятор самой Windows, .NET Framework 4):
+  первый запуск копирует `app\` в `%LOCALAPPDATA%\NaomiPhone Mirror\app-<версия>` с окошком «копирую окно с телефона —
+  N из M МБ», дальше запускает оттуда сразу; прежние версии удаляет. Окно не зависит от диска: кабель вынули — оно на
+  Wi-Fi. Окно — в одном экземпляре (`requestSingleInstanceLock`): повторный запуск показывает открытое.
+- **Как было сначала и почему переделано** (пользователь, 30.11): на диске лежал portable `.exe` под именем
+  `NaomiPhone Mirror.exe` — `open=` в `autorun.inf` — командная строка, и Windows запускала «NaomiPhone» («Нет
+  приложения, сопоставленного с этим файлом», в окне автозапуска пункта «Запустить» не было); без пробела запустилось,
+  но portable сам распаковывает ~300 МБ (LZMA) при каждом запуске — почти минута без единого окна (сам диск читается
+  23 МБ/с: 108 МБ за 4,6 с), пользователь щёлкал ещё — три окна. Уровень ISO 9660:1999 (без предела глубины для
+  `node_modules`) не годится: Windows с ним не читала Joliet (служебные имена `NAOMIPHO.EXE`) — папки окна только в
+  Joliet, в ISO 9660 файлы лежат плоско.
 - **Привод** — служба кабеля `spes-usbnet` (root, `port/xiaomi-spes/overlay/.../spes-usbnet`): функция
   `mass_storage.mirror` (`cdrom=1`, `ro=1`, `removable=1`) — в гаджете только в этом режиме, последней (у NCM и ADB
   номера интерфейсов прежние). Просьбу оболочка (без root) пишет в `/run/spes-usb/disc` (1 / 0), служба перепривязывает

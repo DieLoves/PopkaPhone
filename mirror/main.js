@@ -151,7 +151,20 @@ ipcMain.on('clipboard-write', (_e, text) =>
 ipcMain.on('user-data', (e) => { e.returnValue = app.getPath('userData'); });
 ipcMain.on('screen-hz', (e) => { e.returnValue = screen.getPrimaryDisplay().displayFrequency || 60; });
 
+// Окно — одно: запуск ещё раз (щёлкнули по диску с Mirror трижды, пока первый запуск грузился, — 30.11.2026 вышло три
+// окна, три зрителя) показывает уже открытое
+const single = app.requestSingleInstanceLock();
+if (!single) app.quit();
+app.on('second-instance', () => {
+  const w = BrowserWindow.getAllWindows()[0];
+  if (!w) return;
+  if (w.isMinimized()) w.restore();
+  w.show();
+  w.focus();
+});
+
 app.whenReady().then(() => {
+  if (!single) return;
   awdl.start();
   // своё меню без «Правка»: ⌘C, ⌘V, ⌘A и прочие клавиши уходят в окно телефона, а не в Electron
   const win = createWindow();
