@@ -10,6 +10,8 @@
 #include <QDBusMessage>
 #include <QDBusConnection>
 #include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QFont>
 #include <QGuiApplication>
 #include <QPalette>
@@ -119,8 +121,26 @@ static int runApp(QGuiApplication &app, const QString &url, const QString &name)
     return app.exec();
 }
 
+// Видеочип для Chromium на телефоне с libhybris (docs/WEB.md, «Видеочип на spes»). ANGLE просит у EGL дисплей по
+// умолчанию, а libhybris после дисплея окна Qt даёт только его же: с Mesa в libglvnd (spes) ANGLE садился на
+// llvmpipe — кадр собирал процессор. Свой поставщик (egl_vendor_hybris.c, рядом с программой) — тот же libhybris, но
+// дисплей окна отдаёт и ANGLE. Только где libhybris есть (на Pi 5 и с Mesa — как было) и если поставщиков не задали
+// снаружи. До первого вызова EGL: libglvnd читает переменную, когда грузит поставщиков
+static void useHybrisEglVendor()
+{
+    if (qEnvironmentVariableIsSet("__EGL_VENDOR_LIBRARY_FILENAMES")
+        || qEnvironmentVariableIsSet("__EGL_VENDOR_LIBRARY_DIRS")
+        || !QFile::exists(QStringLiteral("/usr/share/glvnd/egl_vendor.d/10_libhybris.json")))
+        return;
+    const QString json = QFileInfo(QFile::symLinkTarget(QStringLiteral("/proc/self/exe"))).absolutePath()
+        + QStringLiteral("/naomi-egl-hybris.json");
+    if (QFile::exists(json))
+        qputenv("__EGL_VENDOR_LIBRARY_FILENAMES", QFile::encodeName(json));
+}
+
 int main(int argc, char **argv)
 {
+    useHybrisEglVendor();
     // до QGuiApplication: общий контекст GL движку и окну
     QtWebEngineQuick::initialize();
     // Qt в Ubuntu собран под настольный OpenGL, а GPU телефона (Android EGL) умеет только OpenGL ES.
