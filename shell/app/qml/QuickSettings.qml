@@ -6,7 +6,7 @@
 //   плитки 4 колонки × 4 ряда (QsTile: 72 dp, зазор 8; большие — на две колонки); снизу кнопки: HUD, «Настройки»,
 //   питание (меню: перезагрузить, выключить). Числа макета: ползунки на 80 и 128 dp, плитки с 184 dp, низ — на
 //   18 dp ниже плиток.
-//   notif: уведомлений в системе нет — «Нет уведомлений»; сюда же — карточка музыки (MPRIS), когда что-то играет.
+//   notif: уведомлений в системе нет — «Нет уведомлений»; над ним — карточка музыки (MediaCard), когда что-то загружено.
 // Движение — как в макете: ход p (0 — закрыта, 1 — открыта) ведёт палец (300 dp пути — весь ход; дальше 1 — тянется
 // вшестеро туже) и пружина M3E spatial (0,8 / 380) со скоростью пальца; бросок быстрее 1,2 пути в секунду — куда
 // бросили, иначе — к ближнему. Содержимое приезжает сверху: −120 dp × (1 − p), проявляется рядами; затемнение — p.
@@ -362,12 +362,17 @@ Item {
         visible: root.kind === "notif"
         x: root.m; width: root.width - 2 * root.m
         y: 72 + root.drop * 1.0
-        height: empty.height + 48
+        height: empty.y + empty.height + 24
         opacity: root.prog(root.s1, 0.15, 1)
+        MediaCard {   // что играет (naomiMedia, MPRIS) — как плеер шторки Android
+            id: player
+            width: parent.width
+            visible: naomiMedia.available
+        }
         Text {
             id: empty
             width: parent.width
-            y: 24
+            y: player.visible ? player.height + 34 : 24
             horizontalAlignment: Text.AlignHCenter
             text: "Нет уведомлений"
             font.family: Theme.sans; font.pixelSize: 16; font.weight: Font.Medium

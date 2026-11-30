@@ -52,16 +52,34 @@
      "color": "#D4D4D4"
     },
     {
+     "id": "date1",
+     "type": "date",
+     "name": "Date",
+     "hidden": false,
+     "dx": 0,
+     "dy": -60,
+     "tap": null,
+     "look": "glance"
+    },
+    {
      "id": "battery1",
      "type": "battery",
      "name": "Battery",
      "hidden": false,
-     "dx": 114,
-     "dy": -228,
+     "dx": 0,
+     "dy": 40,
      "tap": null,
-     "color": "#B9B3A7",
-     "color2": "#FFFFFF",
-     "look": "line",
+     "look": "card",
+     "scale": 1
+    },
+    {
+     "id": "media1",
+     "type": "media",
+     "name": "Music",
+     "hidden": false,
+     "dx": 0,
+     "dy": -60,
+     "tap": null,
      "scale": 1
     }
    ]
@@ -86,5 +104,5 @@
    ]
   }
  ],
- "rev": 1
+ "rev": 2
 }

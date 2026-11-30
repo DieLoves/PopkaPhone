@@ -39,7 +39,7 @@ Item {
     property var appSources: ({})       // the studio's app screens (id → its QML); none — the app layer's placeholder
     readonly property int count: scr && scr.layers ? scr.layers.length : 0
     readonly property var kinds: ({ clock: "Clock", date: "Date", charge: "Charge", text: "Text", apps: "Apps", app: "App",
-                                    battery: "Battery", weather: "Weather", panel: "Panel" })
+                                    battery: "Battery", weather: "Weather", panel: "Panel", media: "Media" })
     function sourceOf(type) {
         if (type === "shade") return shadeSource
         return kinds[type] ? Qt.resolvedUrl("layers/" + kinds[type] + "Layer.qml") : ""
