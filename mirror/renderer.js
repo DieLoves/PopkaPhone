@@ -254,6 +254,7 @@ function cableUp() {
 // заголовке окна, и значком на панели стола.
 const TOKEN = crypto.randomBytes(8);     // билет сеанса: у окна свой
 const ONLY_WIFI = process.env.NAOMI_MIRROR_VIA === 'wifi';   // только по Wi-Fi (кабель тоже подключён)
+const ONLY_CABLE = process.env.NAOMI_MIRROR_VIA === 'cable'; // только по кабелю: запасного пути по Wi-Fi нет (замеры кабеля)
 const paths = new Map();                 // 'кабель' | 'wi-fi' → подключение (процесс ssh)
 let active = null;                       // путь видео и ввода
 const retryAt = { 'кабель': 0, 'wi-fi': 0 };
@@ -261,6 +262,7 @@ let probing = false;
 let off = false;                         // телефон сказал: трансляция выключена (Switch 0) — ждём на одном тихом пути
 
 function wifiHost() {
+  if (ONLY_CABLE) return null;
   if (DIRECT.length) return directFor('wi-fi') ? 'direct' : null;
   try { return JSON.parse(fs.readFileSync(path.join(ROOT, 'private', 'device.json'), 'utf8')).wifi_ip; } catch { return null; }
 }

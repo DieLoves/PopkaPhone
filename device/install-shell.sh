@@ -21,6 +21,9 @@ NM_WLAN1=/etc/NetworkManager/conf.d/90-naomi-wlan1.conf
 BT_DROPIN=/etc/systemd/system/bluetooth.service.d/90-naomi.conf
 # автосон порта (spes) — после naomid: тот с запуска держит wakelock «boot», пока оболочки нет (docs/NAOMID.md, Awake)
 SUSPEND_DROPIN=/etc/systemd/system/spes-autosuspend.service.d/90-naomi.conf
+# TCP — cubic вместо BBR (docs/STREAM.md, «Кабель: BBR»): ядро spes собрано с CONFIG_DEFAULT_TCP_CONG="bbr", и
+# поток трансляции (кадр раз в 33 мс) BBR придерживает в сокете — паузы доставки 0,1–0,6 с по кабелю
+TCP_SYSCTL=/etc/sysctl.d/90-naomi-tcp.conf
 # Пакеты, которых нет в системе, а оболочке-композитору нужны: Qt Wayland Compositor (библиотеки, QML,
 # серверный плагин wayland-egl из qt6-wayland). Берутся .deb из кэша среды сборки (devroot.sh packages):
 # той же версии, что в среде, без отдельного скачивания.
@@ -69,6 +72,9 @@ install)
         > /etc/systemd/journald.conf.d/90-naomi.conf
     rm -rf /var/log/journal/*
     systemctl restart systemd-journald
+    printf '# НаомиФон: TCP — cubic (BBR рвёт поток трансляции паузами; docs/STREAM.md, «Кабель: BBR»)\nnet.ipv4.tcp_congestion_control = cubic\n' \
+        > "$TCP_SYSCTL"
+    sysctl -q -p "$TCP_SYSCTL"   # сейчас — новым соединениям; при загрузке — systemd-sysctl
     install_runtime
     mkdir -p "$LIB" /etc/systemd/logind.conf.d
     install -m 755 "$SRC/shell-prepare" "$LIB/shell-prepare"
@@ -274,7 +280,8 @@ uninstall)
     fi
     rm -f "$UNITS/naomi-shell.service" "$UNITS/naomi-safe.service" "$UNITS/naomid.service" "$UNITS/naomi-blackbox.service" \
           /etc/systemd/logind.conf.d/90-naomi.conf /etc/systemd/journald.conf.d/90-naomi.conf "$BUS_POLICY" "$TOUCH_RULE" \
-          "$PA_DROPIN" "$NM_WLAN1" "$BT_DROPIN" "$SUSPEND_DROPIN"
+          "$PA_DROPIN" "$NM_WLAN1" "$BT_DROPIN" "$SUSPEND_DROPIN" "$TCP_SYSCTL"
+    sysctl -q -w net.ipv4.tcp_congestion_control="$(zcat /proc/config.gz 2>/dev/null | sed -n 's/^CONFIG_DEFAULT_TCP_CONG="\(.*\)"/\1/p')" 2>/dev/null || true
     nmcli general reload conf >/dev/null 2>&1 || true
     nmcli device set wlan1 managed yes >/dev/null 2>&1 || true
     udevadm control --reload
