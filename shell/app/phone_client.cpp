@@ -154,6 +154,8 @@ PhoneClient::PhoneClient()
     , m_bluetooth(new BusMirror("Bluetooth", {{"powered", false}, {"discovering", false}, {"devices", QVariantList()}},
                                 {"Failed", "Pairing"}, this))
     , m_sensors(new BusMirror("Sensors", {{"orientation", "unknown"}, {"light", -1}, {"motion", 0u}}, {}, this))
+    , m_awake(new BusMirror("Awake", {{"held", false}, {"reasons", QStringList()}, {"sleepWhenOff", false},
+                                      {"available", false}, {"autosuspend", false}}, {}, this))
     , m_system(new BusMirror("System", {}, {}, this))
 {
     auto *watcher = new QDBusServiceWatcher(SERVICE, bus(), QDBusServiceWatcher::WatchForOwnerChange, this);

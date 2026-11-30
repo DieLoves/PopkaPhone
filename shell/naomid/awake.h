@@ -35,6 +35,7 @@ class Awake : public BusObject, protected QDBusContext
     Q_PROPERTY(QStringList Reasons READ reasons)     // почему: boot, always, screen, stream… (по одной на причину)
     Q_PROPERTY(bool SleepWhenOff READ sleepWhenOff)  // настройка: с погасшим экраном можно спать
     Q_PROPERTY(bool Available READ available)        // в ядре есть /sys/power/wake_lock
+    Q_PROPERTY(bool Autosuspend READ autosuspend)    // телефон сам засыпает (профиль: NAOMI_DEV_AUTOSUSPEND=1, spes)
 
 public:
     explicit Awake(QObject *parent = nullptr);
@@ -42,6 +43,7 @@ public:
     QStringList reasons() const { return prop("Reasons").toStringList(); }
     bool sleepWhenOff() const { return prop("SleepWhenOff").toBool(); }
     bool available() const { return prop("Available").toBool(); }
+    bool autosuspend() const { return prop("Autosuspend").toBool(); }
 
 public slots:
     // держать телефон бодрым по причине reason (on) или отпустить её; держит, пока зовущий на шине

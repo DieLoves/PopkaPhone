@@ -60,6 +60,8 @@ class PhoneClient : public QObject
     Q_PROPERTY(QObject *bluetooth READ bluetooth CONSTANT)
     Q_PROPERTY(QObject *sensors READ sensors CONSTANT)
     Q_PROPERTY(QObject *system READ system CONSTANT)   // телефон целиком: call("Reboot"), call("PowerOff")
+    // бодрость (docs/NAOMID.md, Awake): sleepWhenOff — с погасшим экраном можно спать, call("SetSleepWhenOff", [true])
+    Q_PROPERTY(QObject *awake READ awake CONSTANT)
     Q_PROPERTY(bool available READ available NOTIFY availableChanged)   // naomid работает
 
 public:
@@ -74,6 +76,7 @@ public:
     QObject *bluetooth() const { return m_bluetooth; }
     QObject *sensors() const { return m_sensors; }
     QObject *system() const { return m_system; }
+    QObject *awake() const { return m_awake; }
     bool available() const { return m_available; }
 
     void setEngine(QQmlEngine *engine);
@@ -83,9 +86,9 @@ signals:
     void availableChanged();
 
 private:
-    QList<BusMirror *> mirrors() const { return {m_battery, m_charge, m_wifi, m_cable, m_cell, m_audio, m_bluetooth, m_sensors}; }
+    QList<BusMirror *> mirrors() const { return {m_battery, m_charge, m_wifi, m_cable, m_cell, m_audio, m_bluetooth, m_sensors, m_awake}; }
 
-    BusMirror *m_battery, *m_charge, *m_wifi, *m_cable, *m_cell, *m_audio, *m_bluetooth, *m_sensors;
+    BusMirror *m_battery, *m_charge, *m_wifi, *m_cable, *m_cell, *m_audio, *m_bluetooth, *m_sensors, *m_awake;
     BusMirror *m_system;   // свойств нет — только вызовы: не слушает
     bool m_available = false;
 };

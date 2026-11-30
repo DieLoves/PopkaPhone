@@ -107,6 +107,16 @@ Column {
                 naomiPower.screenTimeout = t === 0 ? steps[0] : steps.find(s => s > t) ?? 0
             }
         }
+        NToggle {   // сон с погасшим экраном (naomid Awake): только у телефона с автосном (spes). Выкл — не спит,
+                    // как на Pixel 5: ssh, сеть по кабелю и таймеры живут; вкл — спит, пока экран погашен и стол
+                    // не смотрят (трансляция держит телефон сама); будит кнопка питания. Просьба пользователя 30.11.2026
+            width: (parent.width - 8) / 2
+            visible: naomiPhone.awake.autosuspend
+            label: "сон"
+            value: naomiPhone.awake.sleepWhenOff ? "с погасшим" : "выкл"
+            on: naomiPhone.awake.sleepWhenOff
+            onClicked: naomiPhone.awake.call("SetSleepWhenOff", [!naomiPhone.awake.sleepWhenOff])
+        }
         NToggle {
             width: (parent.width - 8) / 2
             label: "hud"

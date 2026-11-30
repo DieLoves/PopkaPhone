@@ -37,6 +37,8 @@ Awake::Awake(QObject *parent)
 {
     const bool available = QFile::exists(QLatin1String(kLock));
     set("Available", available);
+    // без автосна (Pixel 5) телефон не засыпает и без wakelock — выключатель «сон» стола там ни к чему
+    set("Autosuspend", qEnvironmentVariable("NAOMI_DEV_AUTOSUSPEND") == QLatin1String("1"));
     set("Held", false);
     set("Reasons", QStringList());
     set("SleepWhenOff", QSettings(QLatin1String(kStore), QSettings::IniFormat).value("sleepWhenOff", false).toBool());
