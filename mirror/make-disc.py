@@ -18,7 +18,10 @@ from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DIST = os.path.join(HERE, "dist")
-EXE = "NaomiPhone Mirror.exe"   # имя на диске (Joliet); в ISO 9660 — 8.3
+# Имя на диске (Joliet) — без пробела: open= в autorun.inf — командная строка, и с «NaomiPhone Mirror.exe» Windows
+# запускала «NaomiPhone» с аргументом «Mirror.exe» — «Нет приложения, сопоставленного с этим файлом», а в окне
+# автозапуска пункта «Запустить» не было вовсе (пользователь, 30.11.2026). В ISO 9660 — 8.3
+EXE = "NaomiPhoneMirror.exe"
 
 exes = sorted(glob.glob(os.path.join(DIST, "NaomiPhone-Mirror-*-portable.exe")), key=os.path.getmtime)
 if not exes:

@@ -937,7 +937,7 @@ cd mirror && npm install && node build-win.js      (или npm run build:win)
 CD-привода показывает окно автозапуска «Запустить NaomiPhone Mirror» — один щелчок, без установки.
 
 - **Образ** — `mirror/make-disc.py` (pycdlib, Pillow): ISO 9660 + Joliet, метка `NAOMIPHONE`, на нём
-  `NaomiPhone Mirror.exe` (portable из `build-win.js`), `naomi.ico` и `autorun.inf` (UTF-16 с BOM — русская кнопка:
+  `NaomiPhoneMirror.exe` (portable из `build-win.js`; без пробела — `open=` в `autorun.inf` — командная строка: с пробелом Windows отвечала «Нет приложения, сопоставленного с этим файлом»), `naomi.ico` и `autorun.inf` (UTF-16 с BOM — русская кнопка:
   `open`, `icon`, `label`, `action`). На телефон — `tools/naomi mirror-disc` → `~/naomi/mirror/NaomiPhone-Mirror.iso`.
 - **Привод** — служба кабеля `spes-usbnet` (root, `port/xiaomi-spes/overlay/.../spes-usbnet`): функция
   `mass_storage.mirror` (`cdrom=1`, `ro=1`, `removable=1`) — в гаджете только в этом режиме, последней (у NCM и ADB
