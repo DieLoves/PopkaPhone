@@ -63,11 +63,12 @@ public:
     qreal aodAmount() const { return m_aodAmount; }
     bool aod() const { return m_aod; }
     void setAod(bool on);
-    bool aodDeep() const { return m_aodDeep; }
+    // вторая ступень: включена настройкой и есть у этой панели (профиль устройства, NAOMI_DEV_AOD_DEEP)
+    bool aodDeep() const { return m_aodDeep && m_deepAvailable; }
     void setAodDeep(bool on);
     // смотрят рабочий стол (трансляция): кнопки громкости работают и в AOD — звук стола (экран не будят)
     void setDesk(bool on) { m_desk = on; }
-    bool watchMotion() const { return m_screen == Screen::Aod && m_aodDeep; }
+    bool watchMotion() const { return m_screen == Screen::Aod && aodDeep(); }
     bool deep() const { return m_deep; }
     qreal brightness() const { return m_brightness; }     // 0…1, по восприятию; сейчас на экране
     void setBrightness(qreal value);                      // рукой (ползунок)
@@ -128,7 +129,8 @@ private:
     bool m_aod = false;
     bool m_wakeTouch = false;               // касание, разбудившее из AOD: до отпускания — не интерфейсу
     bool m_toAod = false;                   // идём в AOD или в нём
-    bool m_aodDeep = true;
+    bool m_aodDeep = true;                  // настройка (display/aodDeep)
+    bool m_deepAvailable = true;            // у панели есть малое питание, касание в нём будит
     QString m_powerKey = "lock";
     bool m_desk = false;
     bool m_deep = false;                    // AOD, панель в малом питании

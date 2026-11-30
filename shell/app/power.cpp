@@ -158,6 +158,9 @@ Power::Power()
     m_timeoutSec = env.isEmpty() ? m_settings.value("display/timeout", 60).toInt() : env.toInt();
     if (const QByteArray deep = qgetenv("NAOMI_AOD_DEEP"); !deep.isEmpty())
         m_deepSec = qMax(0, deep.toInt());
+    m_deepAvailable = naomi::device::aodDeep();
+    if (!m_deepAvailable)
+        qCInfo(lcPower, "второй ступени AOD (малое питание панели) у этого телефона нет — AOD без экономии");
     m_deepTimer.setSingleShot(true);
     connect(&m_deepTimer, &QTimer::timeout, this, &Power::enterDeep);
 
@@ -352,7 +355,7 @@ void Power::setScreen(Screen screen)
         m_toAod = false;
         setAodAmount(0);
     }
-    if (screen == Screen::Aod && m_aodDeep)
+    if (screen == Screen::Aod && aodDeep())
         m_deepTimer.start(m_deepSec * 1000);
     else
         m_deepTimer.stop();
@@ -375,7 +378,7 @@ void Power::setScreen(Screen screen)
         emit dozingChanged();
     if ((was != Screen::Off) != lit)
         emit litChanged();
-    if (m_aodDeep && (was == Screen::Aod) != (screen == Screen::Aod))
+    if (aodDeep() && (was == Screen::Aod) != (screen == Screen::Aod))
         emit watchMotionChanged();
 }
 
@@ -383,7 +386,7 @@ void Power::setScreen(Screen screen)
 // режима гаснет на ≈ 100 мс — после стольких секунд AOD этого никто не видит)
 void Power::enterDeep()
 {
-    if (m_screen != Screen::Aod || !m_aodDeep || m_deep || !m_setMode)
+    if (m_screen != Screen::Aod || !aodDeep() || m_deep || !m_setMode)
         return;
     touchCommand("force_touch_active,1");   // до малого питания: иначе контроллер успеет уйти к SLPI
     if (!m_setMode(NaomiDisplayDoze)) {
@@ -426,7 +429,7 @@ void Power::setAodDeep(bool on)
         return;
     m_aodDeep = on;
     m_settings.setValue("display/aodDeep", on);
-    if (m_screen == Screen::Aod) {
+    if (m_screen == Screen::Aod && m_deepAvailable) {
         if (on) {
             m_deepTimer.start(m_deepSec * 1000);
         } else {

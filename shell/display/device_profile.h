@@ -30,6 +30,14 @@ inline QString fingerIrq() { return value("NAOMI_DEV_FINGER_IRQ", "/sys/devices/
 // зарядник с порогами charge_start_level / charge_stop_level / bd_temp_dry_run (google_charger); "" — порогов нет
 inline QString charger() { return value("NAOMI_DEV_CHARGER", "/sys/devices/platform/soc/soc:google,charger"); }
 
+// вторая ступень AOD — панель в малом питании (DOZE composer): у Pixel 5 есть, касание будит командой sec_ts
+// force_touch_active. "" или "0" — нет: у spes composer режим принимает, но fts_ts в нём касаний не отдаёт (30.11.2026)
+inline bool aodDeep()
+{
+    const QString v = value("NAOMI_DEV_AOD_DEEP", "1");
+    return !v.isEmpty() && v != QLatin1String("0");
+}
+
 // dpi панели, если composer его не отдал
 inline qreal dpi()
 {
