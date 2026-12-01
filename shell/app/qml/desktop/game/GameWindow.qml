@@ -265,7 +265,7 @@ Item {
         Text {
             id: name
             x: 46
-            width: Math.min(implicitWidth, Math.max(0, panelButton.x - DeskStyle.webGrabGap - x - tag.implicitWidth - 12))
+            width: Math.min(implicitWidth, Math.max(0, panelButton.x - 32 - DeskStyle.webGrabGap - x - tag.implicitWidth - 12))
             height: DeskStyle.webBarH
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight
@@ -277,7 +277,7 @@ Item {
         Text {
             id: tag
             x: name.x + name.width + 12
-            visible: x + implicitWidth <= panelButton.x - DeskStyle.webGrabGap
+            visible: x + implicitWidth <= panelButton.x - 32 - DeskStyle.webGrabGap
             height: DeskStyle.webBarH
             verticalAlignment: Text.AlignVCenter
             text: win.label
@@ -287,6 +287,13 @@ Item {
             color: DeskStyle.dim
         }
 
+        WinButton {   // свернуть (игра — на паузе)
+            visible: !win.dialog
+            x: win.width - 6 - 3 * 30 - 4; y: 5
+            glyph: "minimize"
+            line: 1.5
+            onClicked: win.minimized = true
+        }
         WinButton {
             id: panelButton
             visible: !win.dialog

@@ -661,7 +661,7 @@ Item {
         naomiTerm.start()
         const w = termWindowComponent.createObject(windows, {
             st: term, area: windows, box: desk.termBox(), maximized: termSettings.maximized,
-            panelMode: Qt.binding(() => termSettings.panel) })
+            panelMode: Qt.binding(() => termSettings.panel), closeArmed: Qt.binding(() => desk.termCloseArmed) })
         w.activated.connect(() => raise(w))
         w.closed.connect(() => {
             w.destroy()
@@ -673,12 +673,7 @@ Item {
                 raise(rest.reduce((a, b) => a.z > b.z ? a : b))
         })
         w.panelToggled.connect(() => desk.setTermPanel(!termSettings.panel))
-        w.closeClicked.connect((mods) => {
-            if (mods & Qt.ShiftModifier)
-                desk.quitTerm()
-            else
-                w.minimized = true
-        })
+        w.closeClicked.connect((mods) => desk.closeTerm(mods))
         w.saveRequested.connect(() => {
             termSettings.window = w.box
             termSettings.maximized = w.maximized
@@ -701,6 +696,22 @@ Item {
         termWindow = w
         ++windowsTick
         raise(w)
+    }
+    // Крестик «Терминала» (окна и панели) — закрыть, как в Windows (пользователь 01.12; было: свернуть, с Shift —
+    // закрыть). Во вкладке работает программа (сборка, LibreOffice из вкладки — закроется с ней) — со второго нажатия:
+    // первое красит крестик красным и ждёт 4 с, как «перезагрузить» в меню N; с Shift — сразу
+    property bool termCloseArmed: false
+    Timer { id: termArmTimer; interval: 4000; onTriggered: desk.termCloseArmed = false }
+    function closeTerm(mods) {
+        const busy = naomiTerm.tabs.some(t => t.running)
+        if (busy && !termCloseArmed && !(mods & Qt.ShiftModifier)) {
+            termCloseArmed = true
+            termArmTimer.restart()
+            return
+        }
+        termCloseArmed = false
+        termArmTimer.stop()
+        quitTerm()
     }
     function quitTerm() {
         naomiTerm.quit()
@@ -2322,13 +2333,18 @@ Item {
             menuOpen = false
             desk.setWebPanel(false)
         }
-        // крестик на панели — как у окна: щелчок — свернуть, с Shift — закрыть (браузер — выйти, Android — задачу прочь)
+        // крестик на панели — как у окна: закрыть (браузер — выйти, «Терминал» — closeTerm, Android — задачу прочь, игра —
+        // закрыть); «свернуть» — верхнее окно в доке
         onWebCloseClicked: (mods) => {
             menuOpen = false
-            if (mods & Qt.ShiftModifier)
-                naomiWeb.send({ type: "quit" })
-            else if (desk.webWindow)
-                desk.webWindow.minimized = true
+            naomiWeb.send({ type: "quit" })
+        }
+        termCloseArmed: desk.termCloseArmed
+        onMinimizeClicked: {
+            menuOpen = false
+            const w = termTabsShown ? desk.termWindow : webTabsShown ? desk.webWindow : desk.panelTop
+            if (w)
+                w.minimized = true
         }
         term: term
         termOpen: desk.termOpen
@@ -2346,10 +2362,7 @@ Item {
         }
         onTermCloseClicked: (mods) => {
             menuOpen = false
-            if (mods & Qt.ShiftModifier)
-                desk.quitTerm()
-            else if (desk.termWindow)
-                desk.termWindow.minimized = true
+            desk.closeTerm(mods)
         }
         // окно Android «на весь экран» или игра «в доке»: «в окно» и крестик — на панели
         androidPanelShown: desk.panelTop !== null && (desk.panelTop.android === true || desk.panelTop.game === true)

@@ -1,7 +1,8 @@
 // Окно браузера на столе (docs/WEB.md; webframe_* в bcdesk.c). Страница — окно программы naomi-web (клиент Wayland),
 // она рисует в пикселях кадра стола (масштаб стола на точку) — показываем её буфер 1:1 с кадром; размер просим
 // «полным экраном» нужного размера (как bcdesk у Chromium с --kiosk). Над страницей — своя полоса 40: звезда
-// «Избранного», вкладки и «+» (WebStrip), загрузки, «в панель» и крестик (сворачивает; с Shift — закрыть браузер).
+// «Избранного», вкладки и «+» (WebStrip), загрузки, «свернуть», «в панель» и крестик — закрыть браузер (как в Windows,
+// пользователь 01.12; вкладки он вернёт при следующем запуске).
 // Полоса и страница — одно целое: углы «непрерывные», верхние — у полосы, нижние — у страницы, рамка .16 поверх.
 //   Тянут за пустое место полосы, двойной щелчок — развернуть; развёрнутое тянут дальше 5 точек — возвращается к
 //   прежнему размеру под курсором. Размер — за невидимую рамку 12 точек снаружи (EdgeGrip), не меньше 640 × 400.
@@ -169,19 +170,26 @@ Item {
             id: downloads
             layoutDirection: Qt.RightToLeft
             spacing: 6
-            x: panelButton.x - 6 - width
+            x: minimizeButton.x - 6 - width
             y: 5
             Repeater {
                 model: win.st.downloads
                 delegate: WebDownload {
                     required property var modelData
                     info: modelData
-                    visible: panelButton.x - 6 - x - width >= 8 + DeskStyle.webGhostW + DeskStyle.itemGap + DeskStyle.webActiveMin
+                    visible: minimizeButton.x - 6 - x - width >= 8 + DeskStyle.webGhostW + DeskStyle.itemGap + DeskStyle.webActiveMin
                     onActivated: win.downloadActivated(modelData)
                 }
             }
         }
 
+        WinButton {
+            id: minimizeButton
+            x: win.width - 6 - 3 * 30 - 4; y: 5
+            glyph: "minimize"
+            line: 1.5
+            onClicked: win.minimized = true
+        }
         WinButton {
             id: panelButton
             x: win.width - 6 - 2 * 30 - 2; y: 5
@@ -196,12 +204,7 @@ Item {
             danger: true
             unit: 5.25 / 4.5
             line: 1.5
-            onClicked: (mods) => {
-                if (mods & Qt.ShiftModifier)
-                    naomiWeb.send({ type: "quit" })
-                else
-                    win.minimized = true
-            }
+            onClicked: naomiWeb.send({ type: "quit" })
         }
     }
 

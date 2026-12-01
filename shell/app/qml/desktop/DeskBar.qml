@@ -216,18 +216,21 @@ Item {
     readonly property real webSepRight: (net.visible ? net.cx - bar.routeHalf : sound.cx - bar.soundHalf) - DeskStyle.sepGap
     readonly property real closeX: webSepRight - 42                       // крестик — где был «в окно»
     readonly property real windowX: closeX - DeskStyle.appH - DeskStyle.itemGap
+    readonly property real minimizeX: windowX - DeskStyle.appH - DeskStyle.itemGap   // «свернуть» — левее «в окно»
     readonly property real webTabsLeft: webSep + 8
-    readonly property real webTabsRight: windowX - 2
+    readonly property real webTabsRight: minimizeX - 2
     readonly property bool webTabsShown: bar.webPanel && bar.web !== null && webTabsRight - webTabsLeft >= DeskStyle.webFieldMinW
     readonly property bool termTabsShown: bar.termPanel && bar.term !== null
                                           && webTabsRight - webTabsLeft >= DeskStyle.webFieldMinW
     property bool androidPanelShown: false   // верхнее на виду — окно Android «на весь экран» или игра «в доке»
     readonly property bool androidButtons: bar.androidPanelShown && !bar.webTabsShown && !bar.termTabsShown
-                                           && windowX - 12 - DeskStyle.sepGap >= bar.appsRight - DeskStyle.itemPad
+                                           && minimizeX - 12 - DeskStyle.sepGap >= bar.appsRight - DeskStyle.itemPad
     readonly property bool panelButtons: bar.webTabsShown || bar.termTabsShown || bar.androidButtons
     signal webCloseClicked(int modifiers)
     signal androidWindowClicked()
     signal androidCloseClicked(int modifiers)
+    signal minimizeClicked()                 // «свернуть» верхнее окно в доке (пользователь 01.12: как в Windows)
+    property bool termCloseArmed: false      // крестик «Терминала» ждёт второго нажатия (Desktop.qml, closeTerm)
     Sep { visible: bar.webTabsShown || bar.termTabsShown; x: Math.round(bar.webSep) }
     Loader {
         active: bar.termTabsShown
@@ -256,7 +259,21 @@ Item {
             withStar: false
         }
     }
-    Sep { visible: bar.androidButtons; x: Math.round(bar.windowX - 12) }   // у Android вкладок нет — черта у кнопок
+    Sep { visible: bar.androidButtons; x: Math.round(bar.minimizeX - 12) }   // у Android вкладок нет — черта у кнопок
+    BarItem {   // «свернуть»
+        id: minimizeItem
+        visible: bar.panelButtons
+        x: bar.minimizeX; y: bar.by
+        width: DeskStyle.appH
+        onClicked: bar.minimizeClicked()
+        Glyph {
+            x: parent.width / 2; y: DeskStyle.appH / 2 + minimizeItem.dy
+            kind: "minimize"
+            unit: 1.136
+            line: 1.5
+            color: minimizeItem.hovered ? DeskStyle.text : DeskStyle.muted
+        }
+    }
     BarItem {   // «в окно»
         id: windowItem
         visible: bar.panelButtons
@@ -272,10 +289,11 @@ Item {
             color: windowItem.hovered ? DeskStyle.text : DeskStyle.muted
         }
     }
-    BarItem {   // крестик: щелчок — свернуть, с Shift — закрыть, как у крестика окна
+    BarItem {   // крестик: закрыть, как у крестика окна («Терминал» с работающей программой — со второго нажатия)
         id: closeItem
         visible: bar.panelButtons
         danger: true
+        open: bar.termTabsShown && bar.termCloseArmed   // ждёт второго нажатия — красная заливка и без мыши
         x: bar.closeX; y: bar.by
         width: DeskStyle.appH
         onClicked: (mods) => bar.termTabsShown ? bar.termCloseClicked(mods) : bar.webTabsShown ? bar.webCloseClicked(mods)
@@ -285,7 +303,7 @@ Item {
             kind: "close"
             unit: 11 * 1.136 / 9   // клетка — как у «в окно» (у окна так же: 0,9545 × 11 = 5,25 / 4,5 × 9)
             line: 1.5
-            color: closeItem.hovered ? DeskStyle.bad : DeskStyle.muted
+            color: closeItem.hovered || closeItem.open ? DeskStyle.bad : DeskStyle.muted
         }
     }
     Sep { visible: bar.panelButtons; x: Math.round(bar.webSepRight) }

@@ -1,5 +1,6 @@
 // Окно «Терминала» на столе (docs/TERMINAL.md) — как окно браузера (WebWindow): полоса 40 с вкладками и «+»
-// (TermStrip), справа «в док» (режим панели) и крестик (сворачивает; с Shift — закрыть терминал), под ней — текст
+// (TermStrip), справа «свернуть», «в док» (режим панели) и крестик — закрыть терминал (во вкладке работает программа —
+// со второго нажатия: первое красит крестик красным, closeArmed; Desktop.qml, closeTerm), под ней — текст
 // открытой вкладки (TermView). Полоса и текст — одно целое: углы «непрерывные», рамка .16 поверх; фон текста — уголь
 // окна, поэтому углы ничем не срезаются. Тянут за пустое место полосы, двойной щелчок — развернуть; развёрнутое тянут
 // дальше 5 точек — прежний размер под курсором; размер — за невидимую рамку (EdgeGrip), не меньше 480 × 280.
@@ -18,6 +19,7 @@ Item {
     property bool minimized: false
     property bool maximized: false
     property bool panelMode: false
+    property bool closeArmed: false
     property rect box                     // рамка окна с полосой (не развёрнутого)
     signal activated()
     signal closed()
@@ -160,6 +162,13 @@ Item {
         }
 
         WinButton {
+            id: minimizeButton
+            x: win.width - 6 - 3 * 30 - 4; y: 5
+            glyph: "minimize"
+            line: 1.5
+            onClicked: win.minimized = true
+        }
+        WinButton {
             id: panelButton
             x: win.width - 6 - 2 * 30 - 2; y: 5
             glyph: "panel"
@@ -171,6 +180,7 @@ Item {
             x: win.width - 6 - 30; y: 5
             glyph: "close"
             danger: true
+            armed: win.closeArmed
             unit: 5.25 / 4.5
             line: 1.5
             onClicked: (mods) => win.closeClicked(mods)

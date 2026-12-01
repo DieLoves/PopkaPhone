@@ -30,7 +30,7 @@ FocusScope {
     property bool closing: false
     readonly property bool parked: false
     property bool shown: false                            // Android положил слои — окно на виду
-    property bool closeAsked: false                       // закрыли сами (Shift + крестик) — с панели прочь
+    property bool closeAsked: false                       // закрыли сами (крестик) — с панели прочь
     // Android спал, пока это окно жило (Desktop.qml, «Сон Android»): картинка в нём — до сна. Проснувшись, Waydroid
     // создаёт окна заново — показываем уже новое, а это не показываем, чтобы не мигнуло старым кадром
     property bool stale: false
@@ -52,15 +52,11 @@ FocusScope {
 
     function takeFocus() { if (app.surface) app.takeFocus() }
     function togglePanel() { mover.togglePanel() }
-    // крестик — на полосе окна и на панели стола: щелчок — свернуть (приложение живёт), с Shift — закрыть (xdg close:
-    // Waydroid убирает задачу Android), как у браузера
+    // крестик — на полосе окна и на панели стола: закрыть приложение (xdg close: Waydroid убирает задачу Android), как
+    // в Windows (пользователь 01.12; было с 18.11: щелчок — свернуть, с Shift — закрыть); свернуть — своей кнопкой
     function closeButton(mods) {
-        if (mods & Qt.ShiftModifier) {
-            closeAsked = true
-            toplevel.sendClose()
-        } else {
-            minimized = true
-        }
+        closeAsked = true
+        toplevel.sendClose()
     }
     // перетаскивание файлов из «Файлов» — Android не принимает
     function dragOver(p) {}
@@ -270,9 +266,9 @@ FocusScope {
     // Полоса окна — своя, поверх полосы Android (docs/ANDROID.md, «Полоса окна и панель»): та у Waydroid рисуется в
     // самом окне приложения (DecorCaptionView, 64 пикселя) с «назад», «свернуть», «развернуть» и крестиком, убрать её
     // без пересборки Android нельзя. Здесь — как у окон стола: уголь, черта снизу, справа «на весь экран» (как у
-    // браузера: окно — на всю область, кнопки — на панель стола) и крестик: щелчок — свернуть (окно уходит, приложение
-    // живёт; вернуть — с панели или из «03 ANDROID»), с Shift — закрыть приложение (xdg close: Waydroid убирает задачу
-    // Android), как у браузера. Полоса Android под ней нажатий не получает вовсе:
+    // браузера: окно — на всю область, кнопки — на панель стола), левее — «свернуть» (окно уходит, приложение живёт;
+    // вернуть — с панели или из «03 ANDROID»), крестик — закрыть приложение (xdg close: Waydroid убирает задачу
+    // Android). Полоса Android под ней нажатий не получает вовсе:
     // окно тащит стол (AndroidMove), Android переносит задачу, когда отпустили (docs/ANDROID.md, «Перетаскивание и
     // мерцание»)
     // Углы окна скруглены, как у окон стола (DeskStyle.corner): полоса — фигурой со скруглённым верхом, картинку Android
@@ -311,6 +307,12 @@ FocusScope {
             onReleased: mover.release()
             onCanceled: mover.release()
             onDoubleClicked: mover.toggleMaximized()
+        }
+        WinButton {   // свернуть — приложение живёт
+            x: caption.width - 6 - 3 * 30 - 4; y: (caption.h - 30) / 2
+            glyph: "minimize"
+            line: 1.5
+            onClicked: win.minimized = true
         }
         WinButton {   // на весь экран — как у браузера: кнопка переезжает на панель стола
             x: caption.width - 6 - 2 * 30 - 2; y: (caption.h - 30) / 2
