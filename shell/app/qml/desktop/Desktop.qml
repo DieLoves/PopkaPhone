@@ -259,11 +259,21 @@ Item {
         filesSpare.height = s.height
         filesSpare.freshen(naomiFiles.home)
     }
-    function raise(w) {
+    // окно наверх; его диалоги (программы Linux, GameWindow.dialogs) — над ним, в фокусе — последний из них; щелчок
+    // по самому окну (clicked) — в фокусе оно: клавиши — туда, куда щёлкнули (не модальный диалог, «Найти»)
+    // окно в фокусе — оно само или его диалог (плитка и имя на панели: в фокусе — свернуть)
+    function focusedWith(w) { return w.active || (w.dialogs || []).some(d => d.active) }
+    function raise(w, clicked) {
+        const dialogs = (w.dialogs || []).filter(o => !o.closing)
+        const top = dialogs.length && !clicked ? dialogs[dialogs.length - 1] : w
         for (const o of windows.children)
-            o.active = o === w
+            o.active = o === top
         w.minimized = false
         w.z = ++topZ
+        for (const d of dialogs) {
+            d.minimized = false
+            d.z = ++topZ
+        }
     }
     // FILE на панели и плитка FILES — как в НаомиОС: окон нет — открыть; на виду и в фокусе — свернуть все;
     // иначе — показать все, последнее сверху
@@ -530,7 +540,9 @@ Item {
                 return
             }
             if (app !== "web") {    // программа Linux из «Терминала» (LibreOffice, VS Code — docs/APPS.md) и прочие
-                desk.appArrived(toplevel, xdgSurface)
+                // родителя (set_parent: окно — диалог) программа сообщает после get_toplevel, в той же пачке
+                // запросов — смотрим, когда пачка разобрана
+                Qt.callLater(() => desk.appArrived(toplevel, xdgSurface))
                 return
             }
             const w = webWindowComponent.createObject(windows, {
@@ -1045,7 +1057,7 @@ Item {
         const w = claudeWindows[index]
         if (!w)
             return
-        if (!w.minimized && w.active) {
+        if (!w.minimized && focusedWith(w)) {
             w.minimized = true
             return
         }
@@ -1065,7 +1077,7 @@ Item {
             area: windows, toplevel: toplevel, xdgSurface: xdgSurface, system: "app", label: "", glyph: "claude",
             title: Qt.binding(() => toplevel.title), box: claudeBox(n), maximized: n === 0 && claudeSettings.maximized,
             alwaysMaximized: true })   // без своей тени и углов Chromium — процессору легче (GameWindow)
-        w.activated.connect(() => raise(w))
+        w.activated.connect(() => raise(w, true))
         w.closed.connect(() => {
             desk.claudeWindows = desk.claudeWindows.filter(o => o !== w)
             w.destroy()
@@ -1108,15 +1120,16 @@ Item {
     // буквы — текстом, всплывающие окна — меню, списки — поверх окна). Всегда «развёрнуто» для самой программы — без
     // её тени (GTK и Chromium рисуют тень и углы вокруг не развёрнутого окна). На панели — строкой с именем окна.
     property var appWindows: []
-    readonly property var appPanel: {
+    readonly property var appPanel: {   // диалоги — не на панели: они идут с окном-родителем
         windowsTick
-        return appWindows.map((w, i) => ({ pkg: "app:" + i, name: w.title || "Linux", open: w.minimized ? 0.5 : 1 }))
+        return appWindows.map((w, i) => ({ w: w, i: i })).filter(o => !o.w.dialog)
+            .map(o => ({ pkg: "app:" + o.i, name: o.w.title || "Linux", open: o.w.minimized ? 0.5 : 1 }))
     }
     function toggleApp(index) {   // имя окна на панели: на виду и в фокусе — свернуть; иначе — показать
         const w = appWindows[index]
         if (!w)
             return
-        if (!w.minimized && w.active) {
+        if (!w.minimized && focusedWith(w)) {
             w.minimized = true
             return
         }
@@ -1144,7 +1157,7 @@ Item {
                 return k
         return ""
     }
-    function tileWindows(key) { return appWindows.filter(w => tileOf(w.toplevel.appId) === key) }
+    function tileWindows(key) { return appWindows.filter(w => !w.dialog && tileOf(w.toplevel.appId) === key) }
     readonly property var tileOpen: {   // черта под плиткой: 1 — окно на виду, 0,5 — свёрнуто или запускается
         windowsTick
         const out = {}
@@ -1183,15 +1196,60 @@ Item {
             return
         }
         const w = ws.reduce((a, b) => a.z > b.z ? a : b)
-        if (!w.minimized && w.active) {
+        if (!w.minimized && focusedWith(w)) {
             w.minimized = true
             return
         }
         raise(w)
         w.takeFocus()
     }
+    // Диалог (окно с родителем, docs/APPS.md, «Диалоги») — своим размером посередине окна-родителя (GameWindow,
+    // dialog): над ним, с ним наверх и в док; на панели и у плиток его нет. Родителя нет среди окон стола — посередине
+    // стола
     function appArrived(toplevel, xdgSurface) {
+        if (!toplevel || !xdgSurface || !xdgSurface.surface)
+            return   // окно закрыли, пока ждали конца пачки запросов
         const aw = windows.width, ah = windows.height, n = appWindows.length % 8
+        if (toplevel.parentToplevel) {
+            // родитель — окно программы Linux или Claude (GameWindow: у него есть dialogs)
+            const owner = windows.children.find(o => o.toplevel === toplevel.parentToplevel && o.dialogs !== undefined
+                                                     && !o.closing) || null
+            const c = owner ? Qt.point(owner.x + owner.width / 2, owner.y + owner.height / 2) : Qt.point(aw / 2, ah / 2)
+            const d = gameWindowComponent.createObject(windows, {
+                area: windows, toplevel: toplevel, xdgSurface: xdgSurface, system: "app", label: "", dialog: true,
+                glyph: owner ? owner.glyph : "monitor", title: Qt.binding(() => toplevel.title),
+                box: Qt.rect(Math.round(c.x - 240), Math.round(c.y - 160), 480, 320) })
+            const follow = () => { d.minimized = owner.minimized }
+            if (owner) {
+                owner.dialogs = (owner.dialogs || []).concat([d])
+                owner.minimizedChanged.connect(follow)
+            }
+            d.activated.connect(() => {   // диалог наверх — с родителем под ним; в фокусе — диалог
+                if (owner)
+                    raise(owner, true)
+                for (const o of windows.children)
+                    o.active = o === d
+                d.z = ++topZ
+            })
+            d.closed.connect(() => {
+                if (owner && desk.appWindows.concat(desk.claudeWindows).includes(owner)) {   // родитель ещё жив
+                    owner.minimizedChanged.disconnect(follow)
+                    owner.dialogs = owner.dialogs.filter(o => o !== d)
+                }
+                desk.appWindows = desk.appWindows.filter(o => o !== d)
+                d.destroy()
+                ++windowsTick
+                if (owner && desk.appWindows.concat(desk.claudeWindows).includes(owner) && !owner.minimized) {
+                    raise(owner)
+                    owner.takeFocus()
+                }
+            })
+            d.closeClicked.connect(() => toplevel.sendClose())
+            d.minimizedChanged.connect(() => ++windowsTick)
+            appWindows = appWindows.concat([d])
+            ++windowsTick
+            return   // наверх и в фокус — когда известен размер (GameWindow: onNaturalChanged → activate)
+        }
         const bw = Math.min(aw - 64, 1280), bh = Math.min(ah - 64, 860)
         const w = gameWindowComponent.createObject(windows, {
             area: windows, toplevel: toplevel, xdgSurface: xdgSurface, system: "app", label: "",
@@ -1201,7 +1259,7 @@ Item {
             box: Qt.rect(Math.min(Math.round((aw - bw) / 2) + n * 28, aw - bw), Math.min(Math.round((ah - bh) / 2) + n * 28, ah - bh),
                          bw, bh),
             alwaysMaximized: true })
-        w.activated.connect(() => raise(w))
+        w.activated.connect(() => raise(w, true))
         w.closed.connect(() => {
             desk.appWindows = desk.appWindows.filter(o => o !== w)
             w.destroy()

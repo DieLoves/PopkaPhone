@@ -10,6 +10,10 @@
 // кадра (программа рисует пиксель в пиксель с кадром), развёрнутое и в доке — «развёрнуто» для неё (с alwaysMaximized —
 // и не развёрнутое); видна только объявленная ею рамка окна (тень вокруг — нет); клавиши — как у окна Windows, а буквы
 // не с английской клавиатуры — текстом (textCommit, stream_input.cpp).
+//   Диалог программы Linux (dialog: окно с родителем — «Сохранить как», «Выберите шаблон» LibreOffice; docs/APPS.md,
+// «Диалоги») — своим размером, как окно Windows: размер выбирает программа, рамка идёт за ним, вокруг прежней середины
+// (стол ставит её посередине окна-родителя); показывается, когда размер известен. Полоса — имя и крестик (закрыть —
+// как «Отмена»), без «в док», разворота и краёв. dialogs — диалоги этого окна: фокус — последнему из них.
 import QtQuick
 import QtQuick.Shapes
 import QtWayland.Compositor
@@ -34,6 +38,8 @@ Item {
     // тень и не скругляет углы — рисует он процессором, и на это уходила треть кадра (два лишних прохода по всему окну).
     // Тень стол и так не показывал, углы скругляет сам (WebSurface: outline, corner)
     property bool alwaysMaximized: false
+    property bool dialog: false
+    property var dialogs: []
     property rect box                     // рамка окна с полосой (не развёрнутого)
     readonly property bool game: true     // для стола: кнопки режима дока — на панели (Desktop.qml, panelTop)
     signal activated()
@@ -50,7 +56,13 @@ Item {
     x: frame.x; y: frame.y; width: frame.width; height: frame.height
 
     function activate() { activated() }
-    function takeFocus() { if (view.surface) view.takeFocus() }
+    function takeFocus() {
+        const d = dialogs.filter(o => !o.closing)
+        if (d.length)
+            d[d.length - 1].takeFocus()   // окно ждёт ответа диалога — клавиши ему
+        else if (view.surface)
+            view.takeFocus()
+    }
     property alias surfaceItem: view      // поверхность: ей клавиши кнопок геймпада (naomiPadKeys, Desktop.qml)
     function togglePanel() { panelToggled() }
     function closeButton(mods) { closeClicked() }
@@ -61,8 +73,8 @@ Item {
     // появляется, сворачивается и возвращается — как окна НаомиОС: растёт от 0,96 и проявляется
     property bool shown: false
     Component.onCompleted: {
-        shown = true
-        if (system === "app")
+        shown = !dialog   // диалог — когда известен его размер (onNaturalChanged)
+        if (system === "app" && !dialog)
             fitLater.restart()   // размер — сразу, программа ждёт его, чтобы нарисовать первый кадр
     }
     visible: shown && !minimized || opacity > 0
@@ -77,8 +89,8 @@ Item {
     onViewPixelsChanged: fitLater.restart()
     Timer { id: fitLater; interval: 120; onTriggered: win.fit() }
     function fit() {
-        if (system === "win")
-            return   // окну Windows размер не навязываем: оно само знает свой
+        if (system === "win" || dialog)
+            return   // окну Windows и диалогу размер не навязываем: они сами знают свой
         if (system === "app") {
             if (toplevel && appSize.width > 0 && appSize.height > 0)
                 maximized || panelMode || alwaysMaximized ? toplevel.sendMaximized(appSize) : toplevel.sendUnmaximized(appSize)
@@ -97,8 +109,11 @@ Item {
 
     // Окно Windows — пиксель в пиксель: рамка окна стола идёт за размером окна программы (в доке и развёрнутое —
     // растянуто до области, с полями; больше стола — уменьшено до него)
+    // диалог — его рамка окна (xdg window geometry) в пикселях кадра
     readonly property size natural: system === "win" && screen.source.width > 0
                                     ? Qt.size(screen.source.width / naomiDesk.scale, screen.source.height / naomiDesk.scale)
+                                    : dialog && screen.geo.width > 0
+                                    ? Qt.size(screen.geo.width / naomiDesk.scale, screen.geo.height / naomiDesk.scale)
                                     : Qt.size(0, 0)
     onNaturalChanged: {
         if (natural.width <= 0)
@@ -106,11 +121,15 @@ Item {
         // не помещается в стол (игра во весь экран: Wine тянет её кадр на весь вывод стола) — меньше, с теми же
         // пропорциями: картинка под полосой видна целиком
         const k = Math.min(1, area.width / natural.width, (area.height - DeskStyle.webBarH) / natural.height)
-        const w = Math.max(minSize.width, Math.round(natural.width * k))
-        const h = Math.max(minSize.height, Math.round(natural.height * k) + DeskStyle.webBarH)
+        const w = Math.max(dialog ? 160 : minSize.width, Math.round(natural.width * k))
+        const h = Math.max(dialog ? 80 : minSize.height, Math.round(natural.height * k) + DeskStyle.webBarH)
         const cx = box.x + box.width / 2, cy = box.y + box.height / 2   // вокруг прежней середины
         box = Qt.rect(Math.round(Math.max(0, Math.min(area.width - w, cx - w / 2))),
                       Math.round(Math.max(0, Math.min(area.height - h, cy - h / 2))), w, h)
+        if (dialog && !shown) {
+            shown = true
+            activate()
+        }
     }
 
     // ---------- фон (полоса) ----------
@@ -231,6 +250,8 @@ Item {
             }
             onReleased: if (dragging) win.saveRequested()
             onDoubleClicked: {
+                if (win.dialog)
+                    return
                 win.maximized = !win.maximized
                 win.saveRequested()
             }
@@ -268,6 +289,7 @@ Item {
 
         WinButton {
             id: panelButton
+            visible: !win.dialog
             x: win.width - 6 - 2 * 30 - 2; y: 5
             glyph: "panel"
             unit: 0.9545
@@ -298,7 +320,7 @@ Item {
 
     // ---------- размер: невидимая рамка (окно с полосой, не развёрнутое) ----------
     component Edge: EdgeGrip {
-        visible: win.barShown && !win.maximized
+        visible: win.barShown && !win.maximized && !win.dialog
         property point start
         property rect from
         onPressed: (m) => {
