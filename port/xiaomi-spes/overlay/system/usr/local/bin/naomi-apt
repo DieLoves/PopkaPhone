@@ -299,6 +299,7 @@ def bashrc(ensurepip):
     block += ['if [ "$TERM_PROGRAM" = naomi-term ]; then',
               '    [ -z "$WAYLAND_DISPLAY" ] && [ -S "$XDG_RUNTIME_DIR/wayland-naomi" ] && export WAYLAND_DISPLAY=wayland-naomi',
               '    export QT_QPA_PLATFORM=wayland SAL_USE_VCLPLUGIN=gtk3',
+              '    export NO_AT_BRIDGE=1   # шины специальных возможностей (AT-SPI) на столе нет — GTK не ищет её',
               'fi']
     block.append(BASHRC_MARK + " — конец")
     with open(path, "w", encoding="utf-8") as f:
@@ -306,8 +307,58 @@ def bashrc(ensurepip):
     give_back([path])
 
 
+# Свои поправки известным пакетам: то, что в системе решено путями /usr, а в /home само не сходится (иначе —
+# предупреждения в консоли на каждый запуск, пользователь 01.12)
+LANGTAG_OLD = b"/usr/share/liblangtag\0"
+LANGTAG_NEW = b"/userdata/naomi/lt\0"   # не длиннее старого: строку внутри библиотеки меняем на месте
+
+
+def tweaks():
+    import glob
+    lo = os.path.join(PREFIX, "usr/lib/libreoffice/program")
+    if os.path.isdir(lo):
+        # Java для Writer, Calc и Impress не ставим — oosplash без javaldx предупреждает на каждый запуск; заглушка
+        # отвечает тем же, что настоящий без Java: путь, который и так в LD_LIBRARY_PATH
+        stub = os.path.join(lo, "javaldx")
+        if not os.path.exists(stub):
+            with open(stub, "w") as f:
+                f.write('#!/bin/sh\n# naomi-apt: Java не ставится (docs/APPS.md) — заглушка для oosplash\n'
+                        'dirname "$(readlink -f "$0")"\n')
+            os.chmod(stub, 0o755)
+        # заставка oosplash — только X11: на столе X нет, и она пишет «Failed to open display» — открывает дисплей
+        # раньше, чем читает Logo из sofficerc; без неё — только ключом --nologo (скрипт soffice → oosplash)
+        rc = os.path.join(PREFIX, "etc/libreoffice/sofficerc")
+        if os.path.isfile(rc):
+            text = open(rc, encoding="utf-8").read()
+            if re.search(r"^Logo=1", text, re.M):
+                open(rc, "w", encoding="utf-8").write(re.sub(r"^Logo=1", "Logo=0", text, flags=re.M))
+        soffice = os.path.join(lo, "soffice")
+        if os.path.isfile(soffice):
+            text = open(soffice, encoding="utf-8").read()
+            if '"$sd_prog/oosplash" "$@"' in text:
+                open(soffice, "w", encoding="utf-8").write(
+                    text.replace('"$sd_prog/oosplash" "$@"', '"$sd_prog/oosplash" --nologo "$@"'))
+    # liblangtag ищет данные по пути внутри библиотеки (/usr/share/liblangtag), переменной для него нет: в её копии
+    # в /home путь — короткий /userdata/naomi/lt (той же длины с нулями), там — ссылка на данные в /home
+    data = os.path.join(PREFIX, "usr/share/liblangtag")
+    for lib in glob.glob(os.path.join(PREFIX, f"usr/lib/{ARCH_LIB}/liblangtag.so.*")):
+        if os.path.islink(lib) or not os.path.isdir(data):
+            continue
+        blob = open(lib, "rb").read()
+        if LANGTAG_OLD in blob:
+            new = LANGTAG_NEW + b"\0" * (len(LANGTAG_OLD) - len(LANGTAG_NEW))
+            open(lib, "wb").write(blob.replace(LANGTAG_OLD, new))
+        link = LANGTAG_NEW.rstrip(b"\0").decode()
+        if not os.path.islink(link) or os.readlink(link) != data:
+            os.makedirs(os.path.dirname(link), exist_ok=True)
+            if os.path.lexists(link):
+                os.unlink(link)
+            os.symlink(data, link)
+
+
 # после установки: то, что сделали бы триггеры пакетов
 def finish():
+    tweaks()
     # модули Python из /home — системному python3: .pth в пользовательском site-packages (его python3 читает сам)
     import glob
     py = [d for d in [os.path.join(PREFIX, "usr/lib/python3/dist-packages")]
