@@ -45,6 +45,7 @@
 #include "term_link.h"
 #include "term_view.h"
 #include "shell_compositor.h"
+#include "server_decoration.h"
 #include "web_link.h"
 #include "mirror_pairing.h"
 #include "usb_disc.h"
@@ -192,6 +193,8 @@ int main(int argc, char **argv)
     // размером через него, без него — слои без обрезки, а фон окна не прозрачный (в QML этого типа нет)
     if (compositor)
         (new QWaylandViewporter(compositor))->initialize();
+    // рамка окна — стола: GTK3 (LibreOffice) не рисует себе второй заголовок (server_decoration.h)
+    ServerDecoration::install(compositor);
     // Касания — программам в самом начале кадра. Qt Quick отдаёт их окну программы в начале кадра оболочки, но
     // Wayland копит события до простоя потока интерфейса, и касание порой уходило одним пакетом с «рисуй дальше»
     // (frame callback, после отрисовки): программа начинала кадр, не прочтя касания, — кадр без сдвига, следом

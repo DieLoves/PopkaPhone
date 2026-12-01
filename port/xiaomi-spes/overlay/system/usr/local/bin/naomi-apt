@@ -274,12 +274,13 @@ def launchers(pkg, files):
     return made
 
 
-# «Терминал» стола запускает bash не входом (shell/term), ~/.profile он не читает — ~/.local/bin в PATH и путь к
-# ensurepip даёт блок в ~/.bashrc (тот же пишет device/devtools.sh)
+# «Терминал» стола запускает bash не входом (shell/term), ~/.profile он не читает — ~/.local/bin в PATH даёт блок в
+# ~/.bashrc (тот же пишет device/devtools.sh). PYTHONPATH к ensurepip в нём больше нет — venv из /home берёт его сам
+# (перехватчик, finish)
 BASHRC_MARK = "# naomi: программы из /home"
 
 
-def bashrc(ensurepip):
+def bashrc():
     path = os.path.join(HOME, ".bashrc")
     try:
         text = open(path, encoding="utf-8").read()
@@ -291,9 +292,6 @@ def bashrc(ensurepip):
         text = text[:start] + text[end + len(BASHRC_MARK + " — конец") + 1:] if end >= 0 else text[:start]
     block = [f"{BASHRC_MARK} (naomi-apt, devtools.sh; docs/APPS.md)",
              'case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) PATH="$HOME/.local/bin:$PATH" ;; esac']
-    if ensurepip:
-        block.append('export PYTHONPATH="' + ":".join(os.path.dirname(d) for d in ensurepip)
-                     + '${PYTHONPATH:+:$PYTHONPATH}"   # только ensurepip (python3 -m venv)')
     # во вкладке «Терминала» стола окна программ — на стол: Wayland оболочки (служба терминала, запущенная прежней
     # оболочкой, его не знает), Qt и LibreOffice — Wayland, а не X11 (его нет)
     block += ['if [ "$TERM_PROGRAM" = naomi-term ]; then',
@@ -356,6 +354,48 @@ def tweaks():
             os.symlink(data, link)
 
 
+# перехватчик venv (finish): импортировали venv — EnvBuilder зовёт ensurepip не «-m ensurepip» (на путях нового venv
+# его нет), а «-c»: добавить каталог ensurepip из /home и запустить его так же (runpy; аргументы — те же)
+VENV_HOOK = '''# naomi-apt (docs/APPS.md, «Python»): python3 -m venv — ensurepip из /home
+import sys
+
+DIR = {dir!r}
+
+
+class _Hook:
+    # «python3 -m venv» ищет venv дважды (runpy: find_spec, потом импорт пакета) — перехватчик стоит, пока venv не
+    # выполнен; спецификацию берёт у PathFinder напрямую (importlib.util.find_spec пришёл бы снова сюда)
+    @classmethod
+    def find_spec(cls, name, path=None, target=None):
+        if name != "venv":
+            return None
+        from importlib.machinery import PathFinder
+        spec = PathFinder.find_spec(name, path)
+        if spec is None or spec.loader is None:
+            return spec
+        run = spec.loader.exec_module
+
+        def exec_module(module):
+            if cls in sys.meta_path:
+                sys.meta_path.remove(cls)
+            run(module)
+            call = module.EnvBuilder._call_new_python
+
+            def _call_new_python(self, context, *py_args, **kwargs):
+                if py_args[:2] == ("-m", "ensurepip"):
+                    py_args = ("-c", "import runpy, sys; sys.path.append(%r); "
+                               "runpy.run_module('ensurepip', run_name='__main__', alter_sys=True)" % DIR) + py_args[2:]
+                return call(self, context, *py_args, **kwargs)
+            module.EnvBuilder._call_new_python = _call_new_python
+        spec.loader.exec_module = exec_module
+        return spec
+
+
+if "venv" not in sys.modules:
+    sys.meta_path.insert(0, _Hook)
+'''
+
+
 # после установки: то, что сделали бы триггеры пакетов
 def finish():
     tweaks()
@@ -367,12 +407,21 @@ def finish():
         ver = "python%d.%d" % sys.version_info[:2]
         site = os.path.join(HOME, ".local/lib", ver, "site-packages")
         os.makedirs(site, exist_ok=True)
+        # python3 -m venv: новый venv зовёт «-m ensurepip» без PYTHONPATH и без site-packages пользователя, а ensurepip
+        # (python3-venv) — в /home. Строка import в .pth выполняется при каждом запуске python3 (дёшево: только ставит
+        # перехватчик); venv, когда его импортируют, зовёт ensurepip кодом, который сам добавляет путь к нему
+        ens = sorted(glob.glob(os.path.join(PREFIX, f"usr/lib/{ver}/ensurepip")))
+        hook = os.path.join(site, "naomi_venv.py")
+        if ens:
+            with open(hook, "w") as f:
+                f.write(VENV_HOOK.format(dir=os.path.dirname(ens[0])))
+        elif os.path.exists(hook):
+            os.unlink(hook)
         with open(os.path.join(site, "naomi-sys.pth"), "w") as f:
-            f.write("".join(d + "\n" for d in py))
+            f.write("".join(d + "\n" for d in py) + ("import naomi_venv\n" if ens else ""))
         give_back([os.path.join(HOME, ".local/lib")])
     # ensurepip (python3-venv) ищет колёса pip в WHEEL_PKG_DIR системного Python — /usr/share/python-wheels, а они в
-    # /home: каталог из /home, если системного нет. venv своего site-packages пользователя не видит — ensurepip ему
-    # даёт PYTHONPATH из ~/.bashrc (ниже)
+    # /home: каталог из /home, если системного нет
     for init in glob.glob(os.path.join(PREFIX, "usr/lib/python3.*/ensurepip/__init__.py")):
         src = open(init, encoding="utf-8").read()
         line = "_WHEEL_PKG_DIR = sysconfig.get_config_var('WHEEL_PKG_DIR')\n"
@@ -381,7 +430,7 @@ def finish():
             fix = (f"{mark}\nif not (_WHEEL_PKG_DIR and os.path.isdir(_WHEEL_PKG_DIR)):\n"
                    f"    _WHEEL_PKG_DIR = '{PREFIX}/usr/share/python-wheels'\n")
             open(init, "w", encoding="utf-8").write(src.replace(line, line + fix, 1))
-    bashrc(sorted(glob.glob(os.path.join(PREFIX, "usr/lib/python3.*/ensurepip"))))
+    bashrc()
     schemas = os.path.join(PREFIX, "usr/share/glib-2.0/schemas")
     if os.path.isdir(schemas) and shutil.which("glib-compile-schemas"):
         subprocess.run(["glib-compile-schemas", schemas], check=False)

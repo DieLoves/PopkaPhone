@@ -45,6 +45,9 @@ public:
     // У Chromium (Electron) метки в /proc/pid/environ нет — он пишет туда имя процесса, — поэтому смотрятся и предки
     // (родитель Electron метку хранит), и группа процессов (вкладки «Терминала» — служба naomi-term)
     Q_INVOKABLE QString deskApp(qint64 pid) const;
+    // язык пользователя — переменные LANG, LANGUAGE, LC_* из ~/.pam_environment («NAME=значение»; их пишут
+    // «Настройки» Ubuntu Touch): у самой оболочки и её служб — C.UTF-8. Плиткам программ Linux (Desktop.qml)
+    Q_INVOKABLE QStringList userLocale() const;
     Q_INVOKABLE void stop(qint64 pid);   // закрыть мягко (SIGTERM — успеет сохраниться); потом — exited
     // пауза программе, которая её понимает (naomi-game: окно свернули): SIGUSR1 — встать, SIGUSR2 — дальше
     Q_INVOKABLE void pause(qint64 pid, bool on);

@@ -1,5 +1,6 @@
 // Меню под буквой N — как system_popover_draw в bcdesk: «01 NAOMIOS» с четырьмя кнопками (закрыть принудительно,
-// настройки, перезагрузить, закрыть сессию) и «02 APP» — плитки программ: GAME, WEB, FILES, ANDROID, TERMINAL, CLAUDE (плиток
+// настройки, перезагрузить, закрыть сессию) и «02 APP» — плитки программ: GAME, WEB, FILES, ANDROID, TERMINAL, CLAUDE,
+// WRITER, CALC, IMPRESS, CODE (плиток
 // TORRENT и POPKATV НаомиОС здесь нет — убраны по просьбе пользователя 21 ноября 2026). Черта снизу плитки — окна
 // открыты, вполсилы — свёрнуты (как app_tile). WEB — браузер стола (docs/WEB.md), FILES — «Файлы», шестерёнка — «Настройки» стола, «перезагрузить» телефон — как в НаомиОС, со второго нажатия (первое красит
 // кнопку красным и ждёт 4 с, SYS_CONFIRM_MS), и «закрыть сессию» — выйти из дока, как плиткой «трансляция» в шторке
@@ -14,6 +15,8 @@
 // приложения 32; в шильдике — число, справа — «Настройки» Android и Google Play (на месте значка Steam).
 //   TERMINAL (docs/TERMINAL.md) — «Терминал» стола; черта снизу — окно на виду, вполсилы — свёрнуто, как у FILES.
 //   CLAUDE (docs/CLAUDE.md) — Claude Desktop для Linux; черта — так же.
+//   WRITER, CALC, IMPRESS (LibreOffice) и CODE (VS Code) — программы Linux из /home (docs/APPS.md, «Плитки»); черта —
+//   так же (tileOpen — по ключу плитки), щелчок — tileClicked(ключ).
 import QtQuick
 
 Item {
@@ -27,6 +30,8 @@ Item {
     signal webClicked()
     property real claudeOpen: 0
     signal claudeClicked()
+    property var tileOpen: ({})          // программы Linux: {ключ плитки: 1 окно на виду, 0,5 свёрнуто или запускается}
+    signal tileClicked(string key)
     // игры: [{path, name, system, label}] (naomiGames.games); gameRunning — файл идущей игры, gameOpen — её окно: 1 на
     // виду, 0,5 свёрнуто или ещё запускается
     property var games: []
@@ -163,7 +168,9 @@ Item {
     readonly property var tiles: [
         { label: "GAME", glyph: "gamepad", game: true }, { label: "WEB", glyph: "globe", web: true },
         { label: "FILES", glyph: "folder", files: true }, { label: "ANDROID", glyph: "android", android: true },
-        { label: "TERMINAL", glyph: "term", term: true }, { label: "CLAUDE", glyph: "claude", claude: true }]
+        { label: "TERMINAL", glyph: "term", term: true }, { label: "CLAUDE", glyph: "claude", claude: true },
+        { label: "WRITER", glyph: "doc", tile: "writer" }, { label: "CALC", glyph: "sheet", tile: "calc" },
+        { label: "IMPRESS", glyph: "slides", tile: "impress" }, { label: "CODE", glyph: "code", tile: "code" }]
     readonly property int perRow: 5   // APP_TILES_PER_ROW
     readonly property int tileS: Math.floor((innerW - (perRow - 1) * DeskStyle.tileGap) / perRow)
     readonly property int tileRows: Math.ceil(tiles.length / perRow)
@@ -198,7 +205,8 @@ Item {
                     readonly property real dy: tileTap.pressed ? 1 : 0
                     readonly property real open: modelData.files ? menu.filesOpen : modelData.android ? menu.androidLit
                                                  : modelData.term ? menu.termOpen : modelData.web ? menu.webOpen
-                                                 : modelData.game ? menu.gameOpen : modelData.claude ? menu.claudeOpen : 0
+                                                 : modelData.game ? menu.gameOpen : modelData.claude ? menu.claudeOpen
+                                                 : modelData.tile ? menu.tileOpen[modelData.tile] || 0 : 0
                     // плитка горит, пока открыт её модуль «03»
                     readonly property bool lit: !!modelData.android && menu.androidShown || !!modelData.game && menu.gamesShown
                     Rectangle {
@@ -259,6 +267,8 @@ Item {
                                 menu.webClicked()
                             else if (tile.modelData.claude)
                                 menu.claudeClicked()
+                            else if (tile.modelData.tile)
+                                menu.tileClicked(tile.modelData.tile)
                         }
                     }
                 }

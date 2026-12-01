@@ -33,7 +33,8 @@ add_executable(naomi-shell main.cpp
     term_screen.cpp term_screen.h
     term_link.cpp term_link.h
     term_view.cpp term_view.h
-    shell_compositor.cpp shell_compositor.h)
+    shell_compositor.cpp shell_compositor.h
+    server_decoration.cpp server_decoration.h)
 target_include_directories(naomi-shell PRIVATE ${CMAKE_SOURCE_DIR}/display)
 # ввод текста (модуль «naomi», исправление опечаток) — общая библиотека shell/input, как у программ;
 # трансляция экрана — shell/stream, «Файлы» рабочего стола — shell/files; связь с браузером — сокет (Network)

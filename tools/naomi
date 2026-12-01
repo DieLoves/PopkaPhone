@@ -709,7 +709,8 @@ if [ -n "$changed" ]; then
             src=${{p%%:*}}; rest=${{p#*:}}; dst=${{rest%%:*}}; mode=${{rest#*:}}
             install -D -m "$mode" -o root -g root "$src" "$dst" || r=1
         done
-        sync; mount -o remount,ro / || echo "внимание: корень остался на запись" >&2
+        # ro бывает не сразу (01.12: «остался на запись», через миг — удалось) — ещё раз через секунду
+        sync; mount -o remount,ro / || {{ sleep 1; sync; mount -o remount,ro /; }} || echo "внимание: корень остался на запись" >&2
         exit $r' sh {pairs}
     echo "apt стола поставлен: /usr/local/bin/apt, /usr/local/bin/naomi-apt, /etc/apt/apt.conf.d/60naomi"
 else

@@ -270,6 +270,25 @@ QString AppLauncher::deskApp(qint64 pid) const
     return {};
 }
 
+QStringList AppLauncher::userLocale() const
+{
+    // строки pam_env: «ИМЯ<пробелы>DEFAULT=значение [OVERRIDE=значение]»; берём DEFAULT (OVERRIDE с ${…} не нужен)
+    QStringList out;
+    QFile f(QDir::homePath() + QStringLiteral("/.pam_environment"));
+    if (!f.open(QIODevice::ReadOnly | QIODevice::Text))
+        return out;
+    for (const QString &line : QString::fromUtf8(f.readAll()).split(QLatin1Char('\n'))) {
+        const QStringList parts = line.simplified().split(' ');
+        if (parts.size() < 2 || !parts[1].startsWith(QLatin1String("DEFAULT=")))
+            continue;
+        const QString &name = parts[0], value = parts[1].mid(8);
+        if (!value.isEmpty() && (name == QLatin1String("LANG") || name == QLatin1String("LANGUAGE")
+                                 || name.startsWith(QLatin1String("LC_"))))
+            out << name + '=' + value;
+    }
+    return out;
+}
+
 void AppLauncher::pause(qint64 pid, bool on)
 {
     if (m_running.contains(pid))

@@ -1123,13 +1123,83 @@ Item {
         raise(w)
         w.takeFocus()
     }
+    // Плитки WRITER, CALC, IMPRESS, CODE меню N (docs/APPS.md, «Плитки»): как CLAUDE — окна нет — запустить; окно на
+    // виду и в фокусе — свернуть; иначе — показать верхнее. Своё окно плитка узнаёт по app_id (у LibreOffice — модуль,
+    // libreoffice-writer…; у VS Code — code), не по процессу: LibreOffice — один процесс на все документы (второй
+    // запуск отдаёт просьбу первому и выходит), и окно Calc может прийти от процесса, запущенного плиткой WRITER или из
+    // «Терминала». Запуск — запускалкой из ~/.local/bin (naomi-apt, devtools.sh) через env: язык пользователя (у оболочки
+    // C.UTF-8 — без него LibreOffice по-английски; naomiApps.userLocale), LibreOffice — GTK3 на Wayland (X11 нет) и без
+    // шины специальных возможностей, как во вкладке «Терминала» (блок ~/.bashrc). LibreOffice
+    // ядро морозит со столом (программа стола); VS Code — нет: сборки и задачи в его терминале идут, как у Claude.
+    readonly property string homeDir: String(StandardPaths.writableLocation(StandardPaths.HomeLocation)).replace("file://", "")
+    readonly property var linuxTiles: ({
+        writer: { ids: ["libreoffice-writer"], bin: "lowriter", glyph: "doc", freeze: true },
+        calc: { ids: ["libreoffice-calc"], bin: "localc", glyph: "sheet", freeze: true },
+        impress: { ids: ["libreoffice-impress"], bin: "loimpress", glyph: "slides", freeze: true },
+        code: { ids: ["code", "code-url-handler"], bin: "code", glyph: "code", freeze: false } })
+    property var tileLaunching: ({})   // плитка → когда запущена (мс), пока её окна нет (не дольше 30 с)
+    function tileOf(appId) {
+        for (const k in linuxTiles)
+            if (linuxTiles[k].ids.includes(appId))
+                return k
+        return ""
+    }
+    function tileWindows(key) { return appWindows.filter(w => tileOf(w.toplevel.appId) === key) }
+    readonly property var tileOpen: {   // черта под плиткой: 1 — окно на виду, 0,5 — свёрнуто или запускается
+        windowsTick
+        const out = {}
+        for (const k in linuxTiles) {
+            const ws = tileWindows(k)
+            out[k] = ws.some(w => !w.minimized) ? 1 : ws.length || tileLaunching[k] ? 0.5 : 0
+        }
+        return out
+    }
+    Timer {   // запускаемые: окно пришло — уже не «запускается»; 30 с без окна — тоже (не запустилась)
+        id: tileLaunchTimer
+        interval: 1000
+        repeat: true
+        onTriggered: {
+            const now = Date.now(), left = {}
+            for (const k in desk.tileLaunching)
+                if (now - desk.tileLaunching[k] < 30000 && desk.tileWindows(k).length === 0)
+                    left[k] = desk.tileLaunching[k]
+            desk.tileLaunching = left
+            if (Object.keys(left).length === 0)
+                stop()
+        }
+    }
+    function activateTile(key) {
+        const ws = tileWindows(key)
+        if (ws.length === 0) {
+            if (tileLaunching[key])
+                return
+            const t = linuxTiles[key]
+            const pid = naomiApps.run(key, "/usr/bin/env", naomiDesk.scale, naomiApps.userLocale().concat(
+                                      ["SAL_USE_VCLPLUGIN=gtk3", "NO_AT_BRIDGE=1", homeDir + "/.local/bin/" + t.bin]), t.freeze)
+            if (pid > 0) {
+                tileLaunching = Object.assign({}, tileLaunching, { [key]: Date.now() })
+                tileLaunchTimer.start()
+            }
+            return
+        }
+        const w = ws.reduce((a, b) => a.z > b.z ? a : b)
+        if (!w.minimized && w.active) {
+            w.minimized = true
+            return
+        }
+        raise(w)
+        w.takeFocus()
+    }
     function appArrived(toplevel, xdgSurface) {
         const aw = windows.width, ah = windows.height, n = appWindows.length % 8
         const bw = Math.min(aw - 64, 1280), bh = Math.min(ah - 64, 860)
         const w = gameWindowComponent.createObject(windows, {
-            area: windows, toplevel: toplevel, xdgSurface: xdgSurface, system: "app", label: "", glyph: "monitor",
+            area: windows, toplevel: toplevel, xdgSurface: xdgSurface, system: "app", label: "",
+            glyph: Qt.binding(() => { const k = desk.tileOf(toplevel.appId); return k ? desk.linuxTiles[k].glyph : "monitor" }),
             title: Qt.binding(() => toplevel.title),
-            box: Qt.rect(Math.round((aw - bw) / 2) + n * 28, Math.round((ah - bh) / 2) + n * 28, bw, bh),
+            // лесенкой по 28, но не за край стола (окно почти во весь стол — лесенка короткая)
+            box: Qt.rect(Math.min(Math.round((aw - bw) / 2) + n * 28, aw - bw), Math.min(Math.round((ah - bh) / 2) + n * 28, ah - bh),
+                         bw, bh),
             alwaysMaximized: true })
         w.activated.connect(() => raise(w))
         w.closed.connect(() => {
@@ -2144,6 +2214,11 @@ Item {
         onClaudeClicked: {
             bar.menuOpen = false
             desk.activateClaude()
+        }
+        tileOpen: desk.tileOpen
+        onTileClicked: (key) => {
+            bar.menuOpen = false
+            desk.activateTile(key)
         }
         onSystemAction: (action) => {
             bar.menuOpen = false
