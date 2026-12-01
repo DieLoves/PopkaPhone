@@ -529,6 +529,10 @@ Item {
                 desk.claudeArrived(toplevel, xdgSurface)
                 return
             }
+            if (app !== "web") {    // программа Linux из «Терминала» (LibreOffice, VS Code — docs/APPS.md) и прочие
+                desk.appArrived(toplevel, xdgSurface)
+                return
+            }
             const w = webWindowComponent.createObject(windows, {
                 st: web, area: windows, toplevel: toplevel, xdgSurface: xdgSurface, box: desk.webBox(),
                 maximized: webSettings.maximized, panelMode: Qt.binding(() => webSettings.panel),
@@ -1093,6 +1097,66 @@ Item {
             }
         })
         claudeWindows = claudeWindows.concat([w])
+        ++windowsTick
+        raise(w)
+        w.takeFocus()
+    }
+
+    // ---------- Программы Linux (docs/APPS.md) ----------
+    // Запущенное во вкладке «Терминала» (LibreOffice, VS Code — apt стола и devtools) и любая другая программа стола,
+    // кроме браузера, игр, Windows и Claude: окно — как у Claude (GameWindow, система «app»: размер задаёт стол, русские
+    // буквы — текстом, всплывающие окна — меню, списки — поверх окна). Всегда «развёрнуто» для самой программы — без
+    // её тени (GTK и Chromium рисуют тень и углы вокруг не развёрнутого окна). На панели — строкой с именем окна.
+    property var appWindows: []
+    readonly property var appPanel: {
+        windowsTick
+        return appWindows.map((w, i) => ({ pkg: "app:" + i, name: w.title || "Linux", open: w.minimized ? 0.5 : 1 }))
+    }
+    function toggleApp(index) {   // имя окна на панели: на виду и в фокусе — свернуть; иначе — показать
+        const w = appWindows[index]
+        if (!w)
+            return
+        if (!w.minimized && w.active) {
+            w.minimized = true
+            return
+        }
+        raise(w)
+        w.takeFocus()
+    }
+    function appArrived(toplevel, xdgSurface) {
+        const aw = windows.width, ah = windows.height, n = appWindows.length % 8
+        const bw = Math.min(aw - 64, 1280), bh = Math.min(ah - 64, 860)
+        const w = gameWindowComponent.createObject(windows, {
+            area: windows, toplevel: toplevel, xdgSurface: xdgSurface, system: "app", label: "", glyph: "monitor",
+            title: Qt.binding(() => toplevel.title),
+            box: Qt.rect(Math.round((aw - bw) / 2) + n * 28, Math.round((ah - bh) / 2) + n * 28, bw, bh),
+            alwaysMaximized: true })
+        w.activated.connect(() => raise(w))
+        w.closed.connect(() => {
+            desk.appWindows = desk.appWindows.filter(o => o !== w)
+            w.destroy()
+            ++windowsTick
+            const rest = windows.children.filter(o => o !== w && !o.minimized && !o.closing && !o.parked)
+            if (rest.length)
+                raise(rest.reduce((a, b) => a.z > b.z ? a : b))
+        })
+        w.panelToggled.connect(() => {
+            w.panelMode = !w.panelMode
+            ++windowsTick
+            raise(w)
+            w.takeFocus()
+        })
+        w.closeClicked.connect(() => toplevel.sendClose())
+        w.minimizedChanged.connect(() => {
+            ++windowsTick
+            if (w.minimized && w.active) {
+                w.active = false
+                const rest = windows.children.filter(o => o !== w && !o.minimized && !o.closing && !o.parked)
+                if (rest.length)
+                    raise(rest.reduce((a, b) => a.z > b.z ? a : b))
+            }
+        })
+        appWindows = appWindows.concat([w])
         ++windowsTick
         raise(w)
         w.takeFocus()
@@ -2101,7 +2165,7 @@ Item {
         transformOrigin: Item.Top
         filesOpen: desk.filesOpen
         // игра, окна программ Windows и Claude — там же, перед приложениями Android
-        androidApps: desk.gamePanel.concat(desk.winPanel, desk.claudePanel, desk.androidPanel)
+        androidApps: desk.gamePanel.concat(desk.winPanel, desk.claudePanel, desk.appPanel, desk.androidPanel)
         onAndroidClicked: (pkg) => {
             menuOpen = false
             desk.soundOpen = false
@@ -2113,6 +2177,8 @@ Item {
                 desk.toggleWin(parseInt(pkg.substring(4)))
             else if (pkg.startsWith("claude:"))
                 desk.toggleClaude(parseInt(pkg.substring(7)))
+            else if (pkg.startsWith("app:"))
+                desk.toggleApp(parseInt(pkg.substring(4)))
             else
                 desk.toggleAndroid(pkg)
         }

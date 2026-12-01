@@ -39,10 +39,11 @@ public:
     Q_INVOKABLE qint64 run(const QString &app, const QString &program, double scale, const QStringList &args,
                            bool freeze = true);
     Q_INVOKABLE bool onDesk(qint64 pid) const { return !deskApp(pid).isEmpty(); }
-    // Чьё окно стола: имя программы (web, game, win, claude) или пусто — не стола. Сам запущенный процесс — по pid; его
-    // потомки (у Wine окно создаёт не тот процесс, что запускали, и родство рвётся: wineserver уходит в фон) — по
-    // метке NAOMI_DESK_APP в окружении, её получают все процессы программы стола. У Chromium (Electron) метки в
-    // /proc/pid/environ нет — он пишет туда имя процесса, — его окно узнаётся только по pid
+    // Чьё окно стола: имя программы (web, game, win, claude; app — запущенная во вкладке «Терминала») или пусто — не
+    // стола. Сам запущенный процесс — по pid; его потомки (у Wine окно создаёт не тот процесс, что запускали, и родство
+    // рвётся: wineserver уходит в фон) — по метке NAOMI_DESK_APP в окружении, её получают все процессы программы стола.
+    // У Chromium (Electron) метки в /proc/pid/environ нет — он пишет туда имя процесса, — поэтому смотрятся и предки
+    // (родитель Electron метку хранит), и группа процессов (вкладки «Терминала» — служба naomi-term)
     Q_INVOKABLE QString deskApp(qint64 pid) const;
     Q_INVOKABLE void stop(qint64 pid);   // закрыть мягко (SIGTERM — успеет сохраниться); потом — exited
     // пауза программе, которая её понимает (naomi-game: окно свернули): SIGUSR1 — встать, SIGUSR2 — дальше

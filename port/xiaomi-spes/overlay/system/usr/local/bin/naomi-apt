@@ -294,6 +294,12 @@ def bashrc(ensurepip):
     if ensurepip:
         block.append('export PYTHONPATH="' + ":".join(os.path.dirname(d) for d in ensurepip)
                      + '${PYTHONPATH:+:$PYTHONPATH}"   # только ensurepip (python3 -m venv)')
+    # во вкладке «Терминала» стола окна программ — на стол: Wayland оболочки (служба терминала, запущенная прежней
+    # оболочкой, его не знает), Qt и LibreOffice — Wayland, а не X11 (его нет)
+    block += ['if [ "$TERM_PROGRAM" = naomi-term ]; then',
+              '    [ -z "$WAYLAND_DISPLAY" ] && [ -S "$XDG_RUNTIME_DIR/wayland-naomi" ] && export WAYLAND_DISPLAY=wayland-naomi',
+              '    export QT_QPA_PLATFORM=wayland SAL_USE_VCLPLUGIN=gtk3',
+              'fi']
     block.append(BASHRC_MARK + " — конец")
     with open(path, "w", encoding="utf-8") as f:
         f.write(text.rstrip("\n") + "\n\n" + "\n".join(block) + "\n")

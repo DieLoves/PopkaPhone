@@ -60,6 +60,9 @@ public:
     QObject *activeSession() const;
     bool running() const { return m_running; }
 
+    // сокет Wayland оболочки — службе в окружение: программы с окном, запущенные во вкладке (LibreOffice, VS Code —
+    // docs/APPS.md), открываются на столе
+    void setWaylandSocket(const QString &name) { m_waylandSocket = name; }
     Q_INVOKABLE void start();   // терминал открыли: служба (запустить, если нет), вкладки
     Q_INVOKABLE void quit();    // закрыли: текст вкладок — на диск, оболочки — прочь; список вкладок помнится
     // pid службы naomi-term на том конце сокета (SO_PEERCRED); нет связи — -1. «Закрыть принудительно» (force_quit.h)
@@ -115,6 +118,7 @@ private:
     int m_active = -1;
     int m_next = 1;
     bool m_running = false;
+    QString m_waylandSocket;
     int m_cols = 0, m_rows = 0;
     QLocalSocket *m_socket = nullptr;
     bool m_connected = false;

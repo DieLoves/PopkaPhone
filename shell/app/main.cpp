@@ -122,6 +122,7 @@ int main(int argc, char **argv)
             power.wake();   // запрос на экране: погасший телефон его бы не показал
     });
     TermLink term;                 // «Терминал» стола: вкладки и служба naomi-term (docs/TERMINAL.md)
+    term.setWaylandSocket(waylandSocket);
     ForceQuit force(&apps, &term); // «закрыть принудительно» меню N стола (docs/DESKTOP.md)
     qmlRegisterType<FilesModel>("Naomi.Files", 1, 0, "FilesModel");
     qmlRegisterType<SoundEqualizer>("Naomi.Desk", 1, 0, "SoundEqualizer");   // эквалайзер окна звука стола

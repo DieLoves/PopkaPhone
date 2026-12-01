@@ -357,9 +357,11 @@ void TermLink::launchService()
     const QString bin = QDir::cleanPath(QCoreApplication::applicationDirPath() + QStringLiteral("/../term/naomi-term"));
     qCInfo(lcTerm, "запускаю службу терминала %s", qPrintable(bin));
     QProcess run;
-    run.start(QStringLiteral("systemd-run"), {QStringLiteral("--user"), QStringLiteral("--unit=naomi-term"),
-                                              QStringLiteral("--collect"), QStringLiteral("--quiet"),
-                                              QStringLiteral("--description=NaomiPhone terminal"), bin});
+    QStringList args = {QStringLiteral("--user"), QStringLiteral("--unit=naomi-term"), QStringLiteral("--collect"),
+                        QStringLiteral("--quiet"), QStringLiteral("--description=NaomiPhone terminal")};
+    if (!m_waylandSocket.isEmpty())   // окна программ из вкладок — на стол (AppLauncher::deskApp узнаёт их по службе)
+        args << QStringLiteral("--setenv=WAYLAND_DISPLAY=") + m_waylandSocket;
+    run.start(QStringLiteral("systemd-run"), args << bin);
     if (run.waitForFinished(3000) && run.exitStatus() == QProcess::NormalExit && run.exitCode() == 0)
         return;
     qCWarning(lcTerm, "systemd-run: %s — служба дочерней", run.readAllStandardError().trimmed().constData());

@@ -213,17 +213,60 @@ void AppLauncher::stop(qint64 pid)
         proc->terminate();
 }
 
-QString AppLauncher::deskApp(qint64 pid) const
+// метка программы стола в окружении процесса; нет — пусто
+static QString envLabel(qint64 pid)
 {
-    const auto known = m_desk.constFind(pid);
-    if (known != m_desk.constEnd())
-        return *known;
     QFile env(QStringLiteral("/proc/%1/environ").arg(pid));
     if (!env.open(QIODevice::ReadOnly))
         return {};
     for (const QByteArray &entry : env.readAll().split('\0'))
         if (entry.startsWith("NAOMI_DESK_APP="))
             return QString::fromUtf8(entry.mid(15));
+    return {};
+}
+
+// родитель процесса (/proc/pid/stat: после имени в скобках — состояние, потом ppid); нет — 0
+static qint64 parentOf(qint64 pid)
+{
+    QFile stat(QStringLiteral("/proc/%1/stat").arg(pid));
+    if (!stat.open(QIODevice::ReadOnly))
+        return 0;
+    const QByteArray s = stat.readAll();
+    const int end = s.lastIndexOf(')');
+    const QList<QByteArray> rest = end < 0 ? QList<QByteArray>() : s.mid(end + 2).split(' ');
+    return rest.size() > 1 ? rest.at(1).toLongLong() : 0;
+}
+
+// процесс — во вкладке «Терминала» стола: в группе его службы (systemd-run --user --unit=naomi-term, term_link.cpp)
+static bool inTermService(qint64 pid)
+{
+    QFile cg(QStringLiteral("/proc/%1/cgroup").arg(pid));
+    if (!cg.open(QIODevice::ReadOnly))
+        return false;
+    for (const QByteArray &line : cg.readAll().split('\n'))
+        if (line.trimmed().endsWith("/naomi-term.service"))
+            return true;
+    return false;
+}
+
+QString AppLauncher::deskApp(qint64 pid) const
+{
+    // Сам процесс, потом его предки: запущенный столом (по pid), метка NAOMI_DESK_APP (её получают все процессы
+    // программы стола; Chromium затирает её у себя, но не у родителя) или служба «Терминала» — запущенное во вкладке
+    // (LibreOffice, VS Code) тоже программа стола: «app». У службы терминала метки нет — её запускает systemd, а
+    // Electron ещё и уходит в свою группу systemd (app-…scope), но родитель — оболочка во вкладке — остаётся
+    qint64 p = pid;
+    for (int depth = 0; p > 1 && depth < 16; ++depth) {
+        const auto known = m_desk.constFind(p);
+        if (known != m_desk.constEnd())
+            return *known;
+        const QString label = envLabel(p);
+        if (!label.isEmpty())
+            return label;
+        if (inTermService(p))
+            return QStringLiteral("app");
+        p = parentOf(p);
+    }
     return {};
 }
 

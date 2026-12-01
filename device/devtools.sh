@@ -141,7 +141,7 @@ install_code() {
     cat > "$OPT/vscode/naomi-code" <<'EOF'
 #!/bin/sh
 # НаомиФон — VS Code на столе (devtools.sh; docs/APPS.md): Wayland, как Claude (device/naomi-claude)
-D=$(cd "$(dirname "$0")" && pwd)
+D=$(dirname "$(readlink -f "$0")")   # запускают по ссылке ~/.local/bin/code
 exec "$D/code" --ozone-platform=wayland --enable-wayland-ime --wayland-text-input-version=3 \
     --force-prefers-reduced-motion "$@"
 EOF

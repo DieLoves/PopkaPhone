@@ -171,6 +171,9 @@ Item {
             pointerFrames: win.system === "app"   // колесо Chromium — с wl_pointer.frame (web_surface.h)
             opaque: screen.program   // кадры Wine и Chromium — без прозрачности (web_surface.h); до shellSurface
             shellSurface: win.xdgSurface
+            // всплывающие окна программы (xdg_popup: меню, выпадающие списки, подсказки — LibreOffice на GTK3) — Qt
+            // Wayland заводит им элементы сам, поверх этого, в координатах окна; щелчок мимо — закрыть (popup_done)
+            autoCreatePopupItems: true
             moveItem: Item {}
             // размер элемента — по буферу игры; до места в окне — растяжением (по ширине и высоте — своим); видна
             // часть part (у игр и окон Windows — вся поверхность)
